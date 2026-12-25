@@ -4,7 +4,7 @@ description: Gates for answering displacement and asylum questions with the unhc
 license: Apache-2.0
 metadata:
   author: "cyanheads"
-  version: "1.2"
+  version: "1.3"
 ---
 
 ## Scope
@@ -15,7 +15,7 @@ metadata:
 
 | Identifier | Where it comes from |
 |:--|:--|
-| Country (ISO3) | `unhcr_list_reference` topic `countries` with `name_contains`; `stateless` finds `XXA`, the non-country origin code. It matches UNHCR's spellings, plus some common English names UNHCR does not use (`turkey`, `ivory coast`, `south korea`, `uk`, `burma`), which return their one country with a notice naming UNHCR's name and the ISO3. Pass the ISO3 to `origin` and `asylum`: a name there fails, and its hint gives the ISO3 only for one of those sent as a single word (`turkey`) or as a list entry (`["ivory coast"]`), since a string splits on spaces |
+| Country (ISO3) | `origin` and `asylum` accept ISO3 codes, ISO2 codes, exact UNHCR country names, and common English aliases (`Afghanistan`, `Iran`, `Syria`, `Turkey`, `UK`, `Sri Lanka`), echoing every rewrite in `applied_scope.normalized` and the notice. Partial or ambiguous names fail `unknown_country_code`: look them up with `unhcr_list_reference` topic `countries` and `name_contains` (`stateless` finds `XXA`). UNHCR's own codes (`GFR`) are still refused with the ISO3 to pass instead |
 | UNHCR regional bureau | `unhcr_list_reference` topic `regions`. Staged tables carry the same names in `origin_unhcr_region` and `asylum_unhcr_region`, and UN subregions (`Western Europe`, `Western Asia`, …) in `origin_unsd_region` and `asylum_unsd_region`. No column marks the EU or any other bloc |
 | `df_XXXXX_XXXXX` | `dataset.name` on a data result that overflowed `limit` or set `stage`, `nowcast_dataset.name` for the nowcast, or your own `register_as` |
 
@@ -40,9 +40,9 @@ metadata:
 - Expand only the dimension you group or rank by. Per-host refugees and IDPs need only expand asylum (180 rows for 2025), not expand both (6,302 origin–asylum pairs for 2025). Both give the same bureau totals.
 
 **A headline filter can drop whole countries.**
-- `stages` `["N"]` keeps only new applications reported on their own. Countries that report new and repeat claims together (`NR`) disappear: Bulgaria in every year 2021–2025, South Africa in 2023–2025.
-- `decision_levels` `["FI"]` drops countries that report first instance and appeal together (`FA`): Austria for every origin in every year 2016–2025. Others switch between `FI` and `FA` from year to year; five EU states did in their Afghan decisions over 2016–2025.
-- Before a cross-country figure, read which codes each country reports (`split_by`, or the staged code columns in SQL). Then either keep the combined code for those countries or leave them out, and say which you did.
+- `stages` `["N"]` keeps only new applications reported on their own. Countries that report new and repeat claims together (`NR`) disappear: Bulgaria in every year 2021–2025, South Africa in 2023–2025. For 2000–2005 nearly all rows are coded `V` (2005: 176 `V` rows, 2 `N`), so `["N"]` returns almost nothing for those years.
+- `decision_levels` `["FI"]` drops countries that report other codes: the United States reports under `IN` and `EO`, and countries such as Austria (every year 2016–2025) and Bulgaria report first instance and appeal together (`FA`). Others switch between `FI` and `FA` from year to year; five EU states did in their Afghan decisions over 2016–2025.
+- Both asylum tools disclose dropped countries and excluded comparable codes in `data_notes` (and list every reported code in the notice when a filter empties the result). Before a cross-country figure, read those notes and which codes each country reports (`split_by`, or the staged code columns in SQL), then either keep the combined/country-specific codes or leave them out and say which you did.
 
 **A country's unit can switch between years.** The US reports USCIS applications (`IN`) in cases and immigration-court applications (`EO`) in persons in 2016–2020 and 2025, but only persons in 2021–2024. A persons-only US series therefore covers different things in different years. Afghan decisions in Belgium and Finland include case-counted rows too. Report cases beside persons, never added together. In SQL, `GROUP BY unit` or filter `unit = 'persons'`, and say which.
 
