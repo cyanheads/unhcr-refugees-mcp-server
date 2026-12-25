@@ -25,7 +25,7 @@ import {
   sharedResultFields,
 } from '../shared/outputs.js';
 import { finishRows } from '../shared/results.js';
-import { resolveScope } from '../shared/scope.js';
+import { readDemographicsLatestYear, resolveScope } from '../shared/scope.js';
 
 function dataNotes(counts: { unexpectedValues: number; yearlessRows: number }): string[] {
   return [
@@ -51,7 +51,7 @@ export const getSolutionsTool = tool('unhcr_get_solutions', {
         .enum(['year', 'returned_refugees', 'resettlement', 'naturalisation', 'returned_idps'])
         .default('year'),
     ).describe(
-      'Order of the full result before the inline cut. year (default) orders by year, then origin ISO3, then asylum ISO3; a count field orders largest first, nulls last.',
+      'Order of the full result before the inline cut. year (default) orders by year newest first, then origin ISO3, then asylum ISO3; a count field orders largest first, nulls last.',
     ),
     ...resultInputs,
   }),
@@ -88,7 +88,7 @@ export const getSolutionsTool = tool('unhcr_get_solutions', {
       reason: 'unknown_country_code',
       code: JsonRpcErrorCode.ValidationError,
       severity: 'notice',
-      when: "An origin or asylum value is not an ISO3 code in UNHCR's country list (after ISO2 normalization)",
+      when: "An origin or asylum value is not an ISO3 code, ISO2 code, or exact country name in UNHCR's country list",
       recovery:
         'Find the country with unhcr_list_reference (topic countries, name_contains) and pass its ISO3 code.',
     },
@@ -147,10 +147,12 @@ export const getSolutionsTool = tool('unhcr_get_solutions', {
     }
 
     const { scope } = resolved;
+    const observedAt = Date.now();
     const service = getUnhcrService();
-    const [solutions, footnotes] = await Promise.all([
+    const [solutions, footnotes, demographicsLatestYear] = await Promise.all([
       service.solutions(scope.query, ctx),
       service.footnotes(ctx),
+      readDemographicsLatestYear('solutions', scope.query.yearTo, observedAt, ctx),
     ]);
     const finished = await finishRows(ctx, {
       dataset: 'solutions',
@@ -159,6 +161,8 @@ export const getSolutionsTool = tool('unhcr_get_solutions', {
       queryParams: { ...input },
       scope,
       rows: solutions.rows,
+      demographicsLatestYear,
+      observedAt,
       fetchedRows: solutions.rows.length + solutions.skippedRows,
       complete: solutions.complete,
       sortBy: input.sort_by,

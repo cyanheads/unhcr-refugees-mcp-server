@@ -316,6 +316,9 @@ export const listReferenceTool = tool('unhcr_list_reference', {
         ]);
         const span = footnoteSpan(footnotes);
         const observedAt = Date.now();
+        const demographicsIndex = DATASETS.findIndex((info) => info.endpoint === 'demographics');
+        const demographicsLatestYear =
+          demographicsIndex === -1 ? undefined : spans[demographicsIndex]?.latestYear;
         const coverage = DATASETS.flatMap((info, index) => {
           const years =
             info.endpoint === 'footnotes'
@@ -332,7 +335,12 @@ export const listReferenceTool = tool('unhcr_list_reference', {
               latest_reporting_period:
                 info.endpoint === 'footnotes'
                   ? null
-                  : (reportingPeriods(info.endpoint, [years.latestYear], observedAt)[0] ?? null),
+                  : (reportingPeriods(
+                      info.endpoint,
+                      [years.latestYear],
+                      observedAt,
+                      demographicsLatestYear,
+                    )[0] ?? null),
               note: info.note,
             },
           ];

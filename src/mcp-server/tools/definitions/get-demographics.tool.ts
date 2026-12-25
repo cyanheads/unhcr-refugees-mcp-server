@@ -149,7 +149,7 @@ export const getDemographicsTool = tool('unhcr_get_demographics', {
     ...scopeInputs,
     ...demographicLists(true),
     sort_by: blankAsUnset(z.enum(['year', 'total']).default('year')).describe(
-      'Order of the full result before the inline cut. year (default) orders by year, then origin ISO3, then asylum ISO3, then population type; total orders largest first, nulls last.',
+      'Order of the full result before the inline cut. year (default) orders by year newest first, then origin ISO3, then asylum ISO3, then population type; total orders largest first, nulls last.',
     ),
     ...resultInputs,
   }),
@@ -198,7 +198,7 @@ export const getDemographicsTool = tool('unhcr_get_demographics', {
       reason: 'unknown_country_code',
       code: JsonRpcErrorCode.ValidationError,
       severity: 'notice',
-      when: "An origin or asylum value is not an ISO3 code in UNHCR's country list (after ISO2 normalization)",
+      when: "An origin or asylum value is not an ISO3 code, ISO2 code, or exact country name in UNHCR's country list",
       recovery:
         'Find the country with unhcr_list_reference (topic countries, name_contains) and pass its ISO3 code.',
     },

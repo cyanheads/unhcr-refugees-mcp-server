@@ -1,42 +1,39 @@
 /**
- * @fileoverview Verified statistical reporting periods for the legacy year-only API.
+ * @fileoverview Verified statistical reporting periods for the legacy year-only
+ * API, computed per call from the UTC year and the latest year the demographics
+ * dataset publishes. UNHCR publishes demographics only with its annual end-year
+ * release (mid-June of the following year), so any year up to `UTC year - 2` is
+ * annual without a lookup, later years up to the demographics latest year `D`
+ * are annual, `D + 1` is the January–June mid-year release, and anything past
+ * `D + 1` (or when `D` is unavailable) reads unverified. IDMC publishes its
+ * annual figures in May, so its mid-year carry-forward label expires on 1 May of
+ * `year + 1`.
+ * https://www.unhcr.org/refugee-statistics/methodology
  * @module services/unhcr/reporting-periods
  */
 
 import type { ProbedDataset } from './codes.js';
 
-const ANNUAL_THROUGH = 2025;
-
-/**
- * Captured 2026-11-27. The release date and prior annual vintages come from
- * UNHCR's publication history and Mid-Year Trends, corroborated by its Portal
- * observations. The legacy endpoint has no release ID; withdraw this vintage
- * before an annual replacement could exist, even if the row year is unchanged.
- * https://www.unhcr.org/refugee-statistics/methodology
- * https://www.unhcr.org/sites/default/files/docs/default/2026-11/mid-year-trends-report-2026.pdf
- */
-const MID_YEAR_VINTAGE = { year: 2026, expiresAt: Date.UTC(2027, 0, 1) } as const;
-
 const PERIODS = {
   population: {
     series: 'UNHCR population',
     annual: 'stocks at 31 December; returns from January through December.',
-    midYear: 'stocks at 30 June; returns from January through June.',
+    midYear: () => 'stocks at 30 June; returns from January through June.',
   },
   'asylum-applications': {
     series: 'UNHCR asylum applications',
     annual: 'January through December.',
-    midYear: 'January through June.',
+    midYear: () => 'January through June.',
   },
   'asylum-decisions': {
     series: 'UNHCR asylum decisions',
     annual: 'January through December.',
-    midYear: 'January through June.',
+    midYear: () => 'January through June.',
   },
   solutions: {
     series: 'UNHCR durable solutions',
     annual: 'January through December.',
-    midYear: 'January through June.',
+    midYear: () => 'January through June.',
   },
   demographics: {
     series: 'UNHCR demographics',
@@ -45,14 +42,38 @@ const PERIODS = {
   unrwa: {
     series: 'UNRWA refugee registrations',
     annual: 'year-end reporting period.',
-    midYear: 'June 2026 reporting period.',
+    midYear: (year: number) => `June ${year} reporting period.`,
   },
   idmc: {
     series: 'IDMC conflict displacement',
     annual: 'year-end stocks.',
-    midYear: 'end-2025 stock carried forward.',
+    midYear: (year: number) => `end-${year - 1} stock carried forward.`,
   },
-} as const satisfies Record<ProbedDataset, { series: string; annual: string; midYear?: string }>;
+} as const satisfies Record<
+  ProbedDataset,
+  { series: string; annual: string; midYear?: (year: number) => string }
+>;
+
+/**
+ * Latest row year guaranteed to be annual without consulting demographics
+ * coverage: UNHCR publishes end-year statistics in June of the following year,
+ * so any year at or before `UTC year - 2` has already had its annual release.
+ */
+export function annualCutoffYear(observedAt: number): number {
+  return new Date(observedAt).getUTCFullYear() - 2;
+}
+
+/**
+ * Whether resolving reporting periods for a window ending at `latestYear`
+ * requires the demographics dataset's latest published year.
+ */
+export function needsDemographicsCoverage(
+  dataset: ProbedDataset,
+  latestYear: number,
+  observedAt: number,
+): boolean {
+  return dataset !== 'demographics' && latestYear > annualCutoffYear(observedAt);
+}
 
 /**
  * Describe only years present in the source, compacting contiguous years that
@@ -62,18 +83,29 @@ export function reportingPeriods(
   dataset: ProbedDataset,
   years: Iterable<number>,
   observedAt: number,
+  demographicsLatestYear?: number,
 ): string[] {
   const series = PERIODS[dataset];
+  const cutoffYear = annualCutoffYear(observedAt);
   const spans: { first: number; last: number; period: string }[] = [];
   for (const year of [...new Set(years)].sort((a, b) => a - b)) {
-    const period =
-      dataset === 'demographics' || year <= ANNUAL_THROUGH
-        ? series.annual
-        : year === MID_YEAR_VINTAGE.year &&
-            observedAt < MID_YEAR_VINTAGE.expiresAt &&
-            'midYear' in series
-          ? series.midYear
-          : 'reporting period unverified.';
+    let period: string;
+    if (dataset === 'demographics' || year <= cutoffYear) {
+      period = series.annual;
+    } else if (demographicsLatestYear !== undefined && year <= demographicsLatestYear) {
+      period = series.annual;
+    } else if (
+      demographicsLatestYear !== undefined &&
+      year === demographicsLatestYear + 1 &&
+      'midYear' in series
+    ) {
+      period =
+        dataset === 'idmc' && observedAt >= Date.UTC(year + 1, 4, 1)
+          ? 'reporting period unverified.'
+          : series.midYear(year);
+    } else {
+      period = 'reporting period unverified.';
+    }
     const previous = spans.at(-1);
     if (previous && previous.last === year - 1 && previous.period === period) previous.last = year;
     else spans.push({ first: year, last: year, period });

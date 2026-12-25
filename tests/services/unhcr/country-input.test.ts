@@ -70,12 +70,13 @@ describe('buildCountryTable', () => {
 });
 
 describe('parseCodeList', () => {
-  it('splits a string on commas and whitespace, uppercases, trims, and de-duplicates', () => {
-    expect(parseCodeList('syr, afg  deu,SYR', 'origin')).toEqual(['SYR', 'AFG', 'DEU']);
-  });
-
-  it('accepts the array form with the same normalization', () => {
-    expect(parseCodeList([' syr', 'AFG', 'syr'], 'origin')).toEqual(['SYR', 'AFG']);
+  it('keeps a plain string intact for name resolution and accepts the array form', () => {
+    expect(parseCodeList('syr, afg  deu,SYR', 'origin')).toEqual(['syr, afg  deu,SYR']);
+    expect(parseCodeList([' syr', 'AFG', 'syr'], 'origin')).toEqual(['syr', 'AFG']);
+    expect(parseCodeList('Sri Lanka', 'origin')).toEqual(['Sri Lanka']);
+    expect(parseCodeList('Bonaire, Saint Eustatius and Saba', 'origin')).toEqual([
+      'Bonaire, Saint Eustatius and Saba',
+    ]);
   });
 
   it('treats blank entries and an empty list as unset', () => {
@@ -88,9 +89,9 @@ describe('parseCodeList', () => {
 
   it('accepts 250 distinct codes and fails 251 with too_many_country_codes, alike as a string and a list', () => {
     const codes = Array.from({ length: 251 }, (_, i) => `C${String(i).padStart(3, '0')}`);
-    expect(parseCodeList(codes.slice(0, 250).join(','), 'asylum')).toHaveLength(250);
+    expect(parseCodeList(codes.slice(0, 250).join(','), 'asylum')).toHaveLength(1);
     expect(parseCodeList(codes.slice(0, 250), 'asylum')).toHaveLength(250);
-    for (const value of [codes.join(','), codes.join(', '), codes]) {
+    for (const value of [codes.join(','), codes.join(', '), codes.join(' '), codes]) {
       expect(thrownBy(() => parseCodeList(value, 'asylum'))).toMatchObject({
         code: JsonRpcErrorCode.ValidationError,
         message: 'asylum lists 251 distinct country codes; the limit is 250.',
@@ -109,15 +110,16 @@ describe('parseCodeList', () => {
 
   it('counts codes after de-duplication in both forms, so repeats never trip the cap', () => {
     const repeated = Array.from({ length: 251 }, () => 'syr');
-    expect(parseCodeList(repeated.join(','), 'origin')).toEqual(['SYR']);
-    expect(parseCodeList(repeated, 'origin')).toEqual(['SYR']);
+    expect(parseCodeList(repeated.join(','), 'origin')).toHaveLength(1);
+    expect(parseCodeList(repeated, 'origin')).toEqual(['syr']);
   });
 
-  it('splits on brackets and quotes too, so a list encoded into a string yields its codes', () => {
+  it('parses JSON-stringified arrays and handles bracketed strings and empty lists', () => {
     expect(parseCodeList('["DEU","AUT"]', 'asylum')).toEqual(['DEU', 'AUT']);
-    expect(parseCodeList('[ "syr" ]', 'origin')).toEqual(['SYR']);
-    expect(parseCodeList("['syr', 'afg']", 'origin')).toEqual(['SYR', 'AFG']);
-    expect(parseCodeList('[SYR, AFG]', 'origin')).toEqual(['SYR', 'AFG']);
+    expect(parseCodeList('["Sri Lanka", "Iran"]', 'origin')).toEqual(['Sri Lanka', 'Iran']);
+    expect(parseCodeList('[ "syr" ]', 'origin')).toEqual(['syr']);
+    expect(parseCodeList("['syr', 'afg']", 'origin')).toEqual(["['syr', 'afg']"]);
+    expect(parseCodeList('[SYR, AFG]', 'origin')).toEqual(['[SYR, AFG]']);
     expect(parseCodeList('[]', 'origin')).toEqual([]);
     expect(parseCodeList('["", " "]', 'origin')).toEqual([]);
   });
@@ -227,19 +229,16 @@ describe('resolveCountryCodes', () => {
     }
   });
 
-  it('refuses UK, UNHCR’s alpha-2 for Unknown, and names GBR for the United Kingdom', () => {
+  it('resolves UK (an alias for GBR) to GBR rather than UNHCR’s Unknown', () => {
     expect(table.byIso2.get('UK')?.iso3).toBe('UNK');
     expect(resolveCountryCodes(['UK'], table)).toEqual({
-      ok: false,
-      unknown: ['UK'],
-      unresolved: [],
-      suggestions: [
-        'UK is not an ISO country code; United Kingdom of Great Britain and Northern Ireland is GBR.',
-      ],
+      ok: true,
+      iso3: ['GBR'],
+      normalized: [{ input: 'UK', iso3: 'GBR' }],
     });
   });
 
-  it('refuses UK even when UNHCR’s list has no GBR to name', () => {
+  it('refuses UK when UNHCR’s list has no GBR, never falling back to Unknown', () => {
     const without = buildCountryTable(
       [...table.byIso3.values()].filter(({ iso3 }) => iso3 !== 'GBR'),
     );
@@ -253,42 +252,152 @@ describe('resolveCountryCodes', () => {
   });
 
   it.each([
-    ['TURKEY', 'TURKEY is not an ISO country code; Türkiye is TUR.'],
-    ['TÜRKEY', 'TURKEY is not an ISO country code; Türkiye is TUR.'],
-    ['[**TURKEY**]\n!', 'TURKEY is not an ISO country code; Türkiye is TUR.'],
-    [
-      'U.K.',
-      'UK is not an ISO country code; United Kingdom of Great Britain and Northern Ireland is GBR.',
-    ],
-    [
-      'WEST BANK AND GAZA',
-      'WEST BANK AND GAZA is not an ISO country code; State of Palestine is PSE.',
-    ],
-  ])(
-    'refuses the common name %j, naming the exact ISO3 and quoting only the table’s key',
-    (code, hint) => {
-      expect(resolveCountryCodes([code], table)).toEqual({
-        ok: false,
-        unknown: [code],
-        unresolved: [],
-        suggestions: [hint],
-      });
-    },
-  );
-
-  it('keeps a common name apart from a name it cannot suggest for and a UNHCR code, in input order', () => {
-    expect(resolveCountryCodes(['SYRIA', 'TURKEY', 'DE', 'GFR', 'TURKEYS'], table)).toEqual({
-      ok: false,
-      unknown: ['SYRIA', 'TURKEY', 'GFR', 'TURKEYS'],
-      unresolved: ['SYRIA', 'TURKEYS'],
-      suggestions: [
-        'TURKEY is not an ISO country code; Türkiye is TUR.',
-        "GFR is UNHCR's code for Germany; pass DEU.",
-      ],
+    ['Turkey', 'TUR'],
+    ['TÜRKEY', 'TUR'],
+    ['U.K.', 'GBR'],
+    ['West Bank and Gaza', 'PSE'],
+    ['Afghanistan', 'AFG'],
+    ['Syria', 'SYR'],
+    ['Germany', 'DEU'],
+  ])('resolves exact country name or alias %j to %s', (input, iso3) => {
+    expect(resolveCountryCodes([input], table)).toEqual({
+      ok: true,
+      iso3: [iso3],
+      normalized: [{ input, iso3 }],
     });
   });
 
-  it('suggests nothing for a common name whose country UNHCR’s list lacks', () => {
+  it('resolves multi-word names, comma-containing names, mixed lists, and legacy delimiter splits', () => {
+    const mk = (iso3: string, name: string, extra: Partial<Country> = {}): Country => ({
+      unhcrCode: iso3,
+      iso3,
+      iso2: null,
+      name,
+      nameLong: name,
+      nameShort: name,
+      nameFormal: null,
+      nameOrigin: null,
+      nationality: null,
+      majorArea: null,
+      unsdRegion: null,
+      ...extra,
+    });
+    const rich = buildCountryTable([
+      ...table.byIso3.values(),
+      mk('IRN', 'Iran (Islamic Rep. of)', { nameLong: 'Islamic Republic of Iran' }),
+      mk('LKA', 'Sri Lanka'),
+      mk('OMN', 'Oman'),
+      mk('MLI', 'Mali'),
+      mk('NER', 'Niger'),
+      mk('SDN', 'Sudan'),
+      mk('SSD', 'South Sudan'),
+      mk('GIN', 'Guinea'),
+      mk('GNB', 'Guinea-Bissau'),
+      mk('GNQ', 'Equatorial Guinea'),
+      mk('BES', 'Bonaire, Saint Eustatius and Saba'),
+      mk('CIV', "Cote d'Ivoire"),
+    ]);
+
+    expect(resolveCountryCodes(['Sri Lanka'], rich)).toEqual({
+      ok: true,
+      iso3: ['LKA'],
+      normalized: [{ input: 'Sri Lanka', iso3: 'LKA' }],
+    });
+    expect(resolveCountryCodes(['Bonaire, Saint Eustatius and Saba'], rich)).toEqual({
+      ok: true,
+      iso3: ['BES'],
+      normalized: [{ input: 'Bonaire, Saint Eustatius and Saba', iso3: 'BES' }],
+    });
+    expect(resolveCountryCodes(['Turkey, Sri Lanka'], rich)).toEqual({
+      ok: true,
+      iso3: ['TUR', 'LKA'],
+      normalized: [
+        { input: 'Turkey', iso3: 'TUR' },
+        { input: 'Sri Lanka', iso3: 'LKA' },
+      ],
+    });
+    expect(resolveCountryCodes(["Iran, Côte d'Ivoire"], rich)).toEqual({
+      ok: true,
+      iso3: ['IRN', 'CIV'],
+      normalized: [
+        { input: 'Iran', iso3: 'IRN' },
+        { input: "Côte d'Ivoire", iso3: 'CIV' },
+      ],
+    });
+    expect(resolveCountryCodes(['SYR AFG'], rich)).toEqual({
+      ok: true,
+      iso3: ['SYR', 'AFG'],
+      normalized: [],
+    });
+    expect(resolveCountryCodes(["['syr', 'afg']"], rich)).toEqual({
+      ok: true,
+      iso3: ['SYR', 'AFG'],
+      normalized: [],
+    });
+    expect(resolveCountryCodes(['[SYR, AFG]'], rich)).toEqual({
+      ok: true,
+      iso3: ['SYR', 'AFG'],
+      normalized: [],
+    });
+    expect(resolveCountryCodes(['syr, afg  deu,SYR'], rich)).toEqual({
+      ok: true,
+      iso3: ['SYR', 'AFG', 'DEU'],
+      normalized: [],
+    });
+    for (const [name, iso3] of [
+      ['Oman', 'OMN'],
+      ['Mali', 'MLI'],
+      ['Niger', 'NER'],
+      ['Sudan', 'SDN'],
+      ['Guinea', 'GIN'],
+    ] as const) {
+      expect(resolveCountryCodes([name], rich), name).toEqual({
+        ok: true,
+        iso3: [iso3],
+        normalized: [{ input: name, iso3 }],
+      });
+    }
+    expect(resolveCountryCodes(['Bissau'], rich)).toEqual({
+      ok: false,
+      unknown: ['BISSAU'],
+      unresolved: ['BISSAU'],
+      suggestions: [],
+    });
+  });
+
+  it('refuses a name that matches two countries in the table', () => {
+    const country = (iso3: string, name: string): Country => ({
+      unhcrCode: iso3,
+      iso3,
+      iso2: null,
+      name,
+      nameLong: null,
+      nameShort: null,
+      nameFormal: null,
+      nameOrigin: null,
+      nationality: null,
+      majorArea: null,
+      unsdRegion: null,
+    });
+    const colliding = buildCountryTable([country('AAA', 'Twinland'), country('BBB', 'Twinland')]);
+    expect(resolveCountryCodes(['Twinland'], colliding)).toEqual({
+      ok: false,
+      unknown: ['TWINLAND'],
+      unresolved: ['TWINLAND'],
+      suggestions: [],
+    });
+  });
+
+  it('keeps an unresolved name apart from a UNHCR code, in input order', () => {
+    expect(resolveCountryCodes(['ATLANTIS', 'TURKEY', 'DE', 'GFR', 'TURKEYS'], table)).toEqual({
+      ok: false,
+      unknown: ['ATLANTIS', 'GFR', 'TURKEYS'],
+      unresolved: ['ATLANTIS', 'TURKEYS'],
+      suggestions: ["GFR is UNHCR's code for Germany; pass DEU."],
+    });
+  });
+
+  it('refuses a common name whose country UNHCR’s list lacks', () => {
     expect(table.byIso3.has('SWZ')).toBe(false);
     expect(resolveCountryCodes(['SWAZILAND'], table)).toEqual({
       ok: false,
@@ -350,11 +459,11 @@ describe('resolveCountryCodes', () => {
     });
   });
 
-  it('refuses names and unknown codes without a suggestion', () => {
-    expect(resolveCountryCodes(['SYRIA', 'ZZZ'], table)).toEqual({
+  it('refuses unknown names and codes without a suggestion', () => {
+    expect(resolveCountryCodes(['ATLANTIS', 'ZZZ'], table)).toEqual({
       ok: false,
-      unknown: ['SYRIA', 'ZZZ'],
-      unresolved: ['SYRIA', 'ZZZ'],
+      unknown: ['ATLANTIS', 'ZZZ'],
+      unresolved: ['ATLANTIS', 'ZZZ'],
       suggestions: [],
     });
   });

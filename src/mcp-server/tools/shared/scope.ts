@@ -20,9 +20,39 @@ import {
   parseCodeList,
   resolveCountryCodes,
 } from '@/services/unhcr/country-input.js';
+import { needsDemographicsCoverage } from '@/services/unhcr/reporting-periods.js';
 import type { Coverage, DatasetQuery, DimensionScope } from '@/services/unhcr/types.js';
 import { getUnhcrService } from '@/services/unhcr/unhcr-api-service.js';
 import { type AppliedScope, yearSpan } from './outputs.js';
+
+/** Cap for the optional demographics coverage probe used only for reporting-period labels. */
+const DEMOGRAPHICS_COVERAGE_BUDGET_MS = 10_000;
+
+/**
+ * Best-effort read of the latest year the demographics dataset publishes, used
+ * to classify recent row years as annual vs mid-year. Skipped when the window
+ * ends at or before `UTC year - 2` (all years are annual without a lookup) or
+ * when the dataset is demographics itself. A failed or timed-out read returns
+ * `undefined` so recent years read unverified without failing the tool call;
+ * caller cancellation still propagates.
+ */
+export async function readDemographicsLatestYear(
+  dataset: ProbedDataset,
+  yearTo: number,
+  observedAt: number,
+  ctx: Context,
+): Promise<number | undefined> {
+  if (!needsDemographicsCoverage(dataset, yearTo, observedAt)) return undefined;
+  try {
+    const { latestYear } = await getUnhcrService().coverage('demographics', ctx, {
+      maxDeadlineMs: DEMOGRAPHICS_COVERAGE_BUDGET_MS,
+    });
+    return latestYear;
+  } catch (error) {
+    if (ctx.signal.aborted) throw error;
+    return undefined;
+  }
+}
 
 export type Expand = 'asylum' | 'both' | 'none' | 'origin';
 
@@ -74,8 +104,7 @@ export type ScopeFailure =
     };
 
 export type ScopeOutcome =
-  | { ok: true; scope: ResolvedScope }
-  | { ok: false; failure: ScopeFailure };
+  { ok: true; scope: ResolvedScope } | { ok: false; failure: ScopeFailure };
 
 /** Human label per probed dataset, for messages. */
 const DATASET_LABEL: Record<ProbedDataset, string> = {
@@ -165,9 +194,16 @@ export async function resolveScope(
   if (originCodes.length > 0 || asylumCodes.length > 0) {
     const { table } = await service.countries(ctx);
     const failed: Parameters<typeof unknownCodes>[0] = [];
+    const fromString = {
+      origin: typeof input.origin === 'string',
+      asylum: typeof input.asylum === 'string',
+    };
     for (const field of ['origin', 'asylum'] as const) {
       if (resolved[field].length === 0) continue;
-      const resolution = resolveCountryCodes(resolved[field], table);
+      const resolution = resolveCountryCodes(resolved[field], table, {
+        allowSplit: fromString[field],
+        field,
+      });
       if (!resolution.ok) {
         failed.push({ field, resolution });
         continue;

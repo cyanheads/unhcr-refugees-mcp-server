@@ -138,14 +138,14 @@ describe('success, both surfaces', () => {
     });
     const rows = structured.rows as Row[];
     expect(rows.map(summary)).toEqual([
-      [2024, 'persons', ['A'], 10488],
-      [2024, 'persons', ['N'], 76765],
-      [2024, 'persons', ['R'], 2668],
       [2025, 'persons', ['A'], 17026],
       [2025, 'persons', ['N'], 23256],
       [2025, 'persons', ['R'], 984],
+      [2024, 'persons', ['A'], 10488],
+      [2024, 'persons', ['N'], 76765],
+      [2024, 'persons', ['R'], 2668],
     ]);
-    expect(rows[0]).toEqual({
+    expect(rows[3]).toEqual({
       year: 2024,
       origin_iso3: 'SYR',
       origin_unhcr_code: 'SYR',
@@ -265,10 +265,10 @@ describe('cases and persons', () => {
         row.applied,
       ]),
     ).toEqual([
-      [2015, 'persons', ['EO'], 45394],
-      [2015, 'cases', ['IN'], 90582],
       [2016, 'persons', ['EO'], 80567],
       [2016, 'cases', ['IN'], 124234],
+      [2015, 'persons', ['EO'], 45394],
+      [2015, 'cases', ['IN'], 90582],
     ]);
     const text = textOf(result.content);
     expect(text).toContain(
@@ -343,7 +343,10 @@ describe('split_by and stages', () => {
     const everyStage = await call({ origin: 'SYR', split_by: [], year_from: 2025 });
     const caveats = everyStage.data_notes.filter((note) => !newOnly.data_notes.includes(note));
     expect(caveats).toHaveLength(1);
-    expect(newOnly.data_notes.every((note) => everyStage.data_notes.includes(note))).toBe(true);
+    const added = newOnly.data_notes.filter((note) => !everyStage.data_notes.includes(note));
+    expect(added).toEqual([
+      'Excluded comparable application-stage codes not in N: NR. Set expand: "asylum" to see which countries use them.',
+    ]);
   });
 
   it('reads stages and split_by sent as strings as the arrays of their codes, on both surfaces', async () => {
@@ -443,7 +446,9 @@ describe('split_by and stages', () => {
     });
     const rows = structured.rows as Row[];
     expect(rows.every((row) => row.stages.length === 1)).toBe(true);
-    expect(rows.map((row) => row.year)).toEqual([...rows.map((row) => row.year)].sort());
+    expect(rows.map((row) => row.year)).toEqual(
+      [...rows.map((row) => row.year)].sort((a, b) => b - a),
+    );
     expect(new Set(rows.flatMap((row) => row.stages))).toContain('RA');
     expect(fake.urlsFor('countries')).toHaveLength(0);
   });
@@ -487,8 +492,8 @@ describe('footnotes', () => {
     );
     const structured = structuredOf(result);
     expect((structured.rows as Row[]).map(summary)).toEqual([
-      [2023, 'persons', ['N'], 1176051],
       [2024, 'persons', ['N'], 729105],
+      [2023, 'persons', ['N'], 1176051],
     ]);
     expect(structured.footnotes).toEqual([
       {
@@ -529,13 +534,13 @@ describe('footnotes', () => {
     expect(result.rows).toHaveLength(24);
     expect(result.footnotes_total).toBe(9);
     expect(matches(result)).toEqual([
-      ['2016', 2],
-      ['2018 - 2019', 6],
-      ['2020', 3],
-      ['2021', 2],
-      ['2022', 2],
-      ['2024', 2],
       ['2025', 2],
+      ['2024', 2],
+      ['2022', 2],
+      ['2021', 2],
+      ['2020', 3],
+      ['2018 - 2019', 6],
+      ['2016', 2],
       ['2019 - 2022', 10],
       ['2019 - 2022', 10],
     ]);
@@ -548,11 +553,11 @@ describe('footnotes', () => {
     expect(matches(await call(usa({ ...year2024, stages: ['A'] })))).toEqual([['2024', 1]]);
     // Appeals run 2017–2024, so the 2016 and 2025 caveats have no row left to attach to.
     expect(matches(await call(usa({ year_from: 2016, stages: ['A'] })))).toEqual([
-      ['2018 - 2019', 2],
-      ['2020', 1],
-      ['2021', 1],
-      ['2022', 1],
       ['2024', 1],
+      ['2022', 1],
+      ['2021', 1],
+      ['2020', 1],
+      ['2018 - 2019', 2],
       ['2019 - 2022', 4],
       ['2019 - 2022', 4],
     ]);
@@ -930,10 +935,10 @@ describe('staging', () => {
 });
 
 describe('declared errors, by reason', () => {
-  it('fails unknown_country_code for a name, before any data request', async () => {
-    const error = errorOf(await runToolContract(getAsylumApplicationsTool, { origin: 'Syria' }));
+  it('fails unknown_country_code for an unrecognized name, before any data request', async () => {
+    const error = errorOf(await runToolContract(getAsylumApplicationsTool, { origin: 'Atlantis' }));
     expect(error.code).toBe(JsonRpcErrorCode.ValidationError);
-    expect(error.data).toMatchObject({ reason: 'unknown_country_code', codes: ['SYRIA'] });
+    expect(error.data).toMatchObject({ reason: 'unknown_country_code', codes: ['ATLANTIS'] });
     expect(error.data?.recovery?.hint).toContain('unhcr_list_reference');
     expect(dataRequests()).toHaveLength(0);
   });

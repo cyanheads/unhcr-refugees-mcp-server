@@ -10,7 +10,7 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import type { Provider } from '@/services/unhcr/codes.js';
 import { matchFootnotes, typesWithCounts } from '@/services/unhcr/footnote-match.js';
-import { pickIdentity } from '@/services/unhcr/normalize.js';
+import { POPULATION_FIRST_YEAR, pickIdentity } from '@/services/unhcr/normalize.js';
 import {
   type CompanionRow,
   type NowcastResult,
@@ -38,7 +38,7 @@ import {
   sharedResultFields,
 } from '../shared/outputs.js';
 import { finishRows } from '../shared/results.js';
-import { appliedScope, resolveScope } from '../shared/scope.js';
+import { appliedScope, readDemographicsLatestYear, resolveScope } from '../shared/scope.js';
 
 /** A population row with the companion series joined beside it. */
 type JoinedRow = PopulationRow & {
@@ -87,7 +87,7 @@ function joinCompanions(
 }
 
 const STOCK_NOTES = [
-  'Stocks count people in each situation at the reporting date. returned_refugees and returned_idps are the same flows unhcr_get_solutions reports, recorded against the country returned from and against the origin country itself, respectively. Check footnotes for country-specific dates.',
+  'Stocks count people in each situation at the reporting date, not arrivals. returned_refugees and returned_idps are the same flows unhcr_get_solutions reports, recorded against the country returned from and against the origin country itself, respectively. Check footnotes for country-specific dates.',
   'refugees includes people in refugee-like situations; idps counts conflict IDPs UNHCR protects or assists, including people in IDP-like situations.',
   'Rows for the same country as origin and asylum carry IDPs, host communities, and IDP returns.',
   'Values below 5 are rounded to the nearest multiple of 5, so small counts are approximate.',
@@ -109,11 +109,20 @@ const snapshotLabel = (row: NowcastRow): string =>
 function dataNotes(options: {
   companionOnlyRows: number;
   nowcast: NowcastResult | undefined;
+  prePublicationNulls: readonly PopulationField[];
   providers: readonly Provider[];
   unexpectedValues: number;
   yearlessRows: number;
 }): string[] {
   const notes = [...STOCK_NOTES];
+  if (options.prePublicationNulls.length > 0) {
+    const list = options.prePublicationNulls
+      .map((field) => `${field} (first published ${POPULATION_FIRST_YEAR[field]})`)
+      .join(', ');
+    notes.push(
+      `Zero counts in years before UNHCR published a column are reported as null: ${list}.`,
+    );
+  }
   if (options.providers.includes('UNRWA')) {
     notes.push(
       'unrwa_refugees counts Palestine refugees registered with UNRWA, a separate series shown beside the row; it is never added into refugees.',
@@ -182,7 +191,7 @@ export const includeNowcastInput = (normalize: boolean) =>
 export const getPopulationTool = tool('unhcr_get_population', {
   title: 'UNHCR displacement stocks',
   description:
-    "Get UNHCR displacement stocks (1951 to the latest year) by country of origin and/or asylum: refugees, asylum-seekers, other people in need of international protection, IDPs, stateless people, others of concern, and host communities, plus refugees and IDPs who returned during the reporting period. Stocks count people in a situation at the reporting date. Palestine refugees under UNRWA's mandate and IDMC's conflict-IDP estimate are separate series shown beside each row. Set include_nowcast for UNHCR's monthly estimate by asylum country; for sex and age breakdowns, use unhcr_get_demographics.",
+    "Get UNHCR displacement stocks (1951 to the latest year) by country of origin and/or asylum: refugees, asylum-seekers, other people in need of international protection, IDPs, stateless people, others of concern, and host communities, plus refugees and IDPs who returned during the reporting period. Stocks count people in a situation at the reporting date, not arrivals. Palestine refugees under UNRWA's mandate and IDMC's conflict-IDP estimate are separate series shown beside each row. Set include_nowcast for UNHCR's monthly estimate by asylum country; for sex and age breakdowns, use unhcr_get_demographics.",
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
 
   input: z.object({
@@ -204,7 +213,7 @@ export const getPopulationTool = tool('unhcr_get_population', {
         ])
         .default('year'),
     ).describe(
-      'Order of the full result before the inline cut. year (default) orders by year, then origin ISO3, then asylum ISO3; a count field orders largest first, nulls last. The nowcast is ordered by refugees or asylum_seekers when sort_by names one, otherwise by asylum ISO3.',
+      'Order of the full result before the inline cut. year (default) orders by year newest first, then origin ISO3, then asylum ISO3; a count field orders largest first, nulls last. The nowcast is ordered by refugees or asylum_seekers when sort_by names one, otherwise by asylum ISO3.',
     ),
     ...resultInputs,
   }),
@@ -268,7 +277,7 @@ export const getPopulationTool = tool('unhcr_get_population', {
       reason: 'unknown_country_code',
       code: JsonRpcErrorCode.ValidationError,
       severity: 'notice',
-      when: "An origin or asylum value is not an ISO3 code in UNHCR's country list (after ISO2 normalization)",
+      when: "An origin or asylum value is not an ISO3 code, ISO2 code, or exact country name in UNHCR's country list",
       recovery:
         'Find the country with unhcr_list_reference (topic countries, name_contains) and pass its ISO3 code.',
     },
@@ -374,6 +383,7 @@ export const getPopulationTool = tool('unhcr_get_population', {
           data_notes: dataNotes({
             companionOnlyRows: 0,
             nowcast,
+            prePublicationNulls: [],
             providers: [],
             unexpectedValues: 0,
             yearlessRows: 0,
@@ -393,14 +403,18 @@ export const getPopulationTool = tool('unhcr_get_population', {
     }
 
     const { scope } = resolved;
+    const observedAt = Date.now();
     const originListed = scope.origin.mode === 'listed';
-    const [population, unrwa, idmc, footnotes, nowcast] = await Promise.all([
-      service.population(scope.query, ctx),
-      service.unrwa(scope.query, ctx),
-      service.idmc(scope.query, ctx),
-      service.footnotes(ctx),
-      input.include_nowcast && !originListed ? service.nowcast(scope.asylum, ctx) : undefined,
-    ]);
+    const [population, unrwa, idmc, footnotes, nowcast, demographicsLatestYear] = await Promise.all(
+      [
+        service.population(scope.query, ctx),
+        service.unrwa(scope.query, ctx),
+        service.idmc(scope.query, ctx),
+        service.footnotes(ctx),
+        input.include_nowcast && !originListed ? service.nowcast(scope.asylum, ctx) : undefined,
+        readDemographicsLatestYear('population', scope.query.yearTo, observedAt, ctx),
+      ],
+    );
 
     const { companionOnlyRows, rows } = joinCompanions(population.rows, [
       { field: 'unrwa_refugees', rows: unrwa.rows },
@@ -422,6 +436,8 @@ export const getPopulationTool = tool('unhcr_get_population', {
       ...finishFields,
       scope,
       rows,
+      demographicsLatestYear,
+      observedAt,
       reportingSources: [
         { dataset: 'population', rows: population.rows },
         { dataset: 'unrwa', rows: unrwa.rows },
@@ -445,6 +461,7 @@ export const getPopulationTool = tool('unhcr_get_population', {
       data_notes: dataNotes({
         companionOnlyRows,
         nowcast,
+        prePublicationNulls: population.prePublicationNulls,
         providers,
         unexpectedValues:
           population.unexpectedValues + unrwa.unexpectedValues + idmc.unexpectedValues,

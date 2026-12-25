@@ -35,7 +35,14 @@ import {
 import type { ProbedDataset } from './codes.js';
 import { buildCountryTable, type CountryTable } from './country-input.js';
 import { type Footnote, toFootnote } from './footnote-match.js';
-import { toCount, toDataRow, toIdentityText, toYear, type ValueTally } from './normalize.js';
+import {
+  nullPrePublicationZeros,
+  toCount,
+  toDataRow,
+  toIdentityText,
+  toYear,
+  type ValueTally,
+} from './normalize.js';
 import { MAX_CACHED_BODY, ResponseCache } from './response-cache.js';
 import { isLoadDeadline, loadDeadline, SharedLoad } from './shared-load.js';
 import {
@@ -59,7 +66,7 @@ import {
   type NowcastResult,
   type NowcastRow,
   POPULATION_FIELDS,
-  type PopulationRow,
+  type PopulationResult,
   type RawRow,
   SOLUTIONS_FIELDS,
   type SolutionsRow,
@@ -127,6 +134,8 @@ export interface UnhcrServiceOptions {
 export interface CallOptions {
   /** Budget for this method's upstream work, overriding the per-call 45 s deadline. */
   deadlineMs?: number;
+  /** Cap for this method's upstream work without extending or mutating the call's 45 s deadline. */
+  maxDeadlineMs?: number;
 }
 
 /** UNHCR's country table with its lookup indexes. */
@@ -511,12 +520,14 @@ export class UnhcrApiService {
   }
 
   /** Year-end population stocks (plus within-year returns) for a validated query. */
-  population(
+  async population(
     query: DatasetQuery,
     ctx: Context,
     options?: CallOptions,
-  ): Promise<DatasetResult<PopulationRow>> {
-    return this.dataset('population', POPULATION_FIELDS, query, ctx, options);
+  ): Promise<PopulationResult> {
+    const result = await this.dataset('population', POPULATION_FIELDS, query, ctx, options);
+    const prePublicationNulls = nullPrePublicationZeros(result.rows);
+    return { ...result, prePublicationNulls };
   }
 
   /**
@@ -667,7 +678,6 @@ export class UnhcrApiService {
   ): Promise<T> {
     const deadlineAt = this.deadlineFor(ctx, options);
     try {
-      if (deadlineAt <= Date.now() && !ctx.signal.aborted) throw loadDeadline();
       return await raceSignal(work(deadlineAt), ctx.signal);
     } catch (error) {
       throw this.toCallerError(error, ctx);
@@ -682,7 +692,9 @@ export class UnhcrApiService {
       deadlineAt = Date.now() + CALL_BUDGET_MS;
       this.callDeadlines.set(ctx, deadlineAt);
     }
-    return deadlineAt;
+    return options?.maxDeadlineMs !== undefined
+      ? Math.min(deadlineAt, Date.now() + options.maxDeadlineMs)
+      : deadlineAt;
   }
 
   /**

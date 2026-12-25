@@ -413,7 +413,7 @@ describe('scope inputs', () => {
       normalized: [],
     });
     expect((structured.rows as { year: number }[]).map((row) => row.year)).toEqual([
-      1951, 1952, 1990, 2023, 2024, 2025,
+      2025, 2024, 2023, 1990, 1952, 1951,
     ]);
     expect(fake.urlsFor('countries')).toHaveLength(0);
   });
@@ -506,13 +506,13 @@ describe('scope inputs', () => {
 });
 
 describe('declared errors, by reason', () => {
-  it('fails unknown_country_code for a name, routing to unhcr_list_reference', async () => {
-    const result = await runToolContract(getPopulationTool, { origin: 'Syria' });
+  it('fails unknown_country_code for an unrecognized name, routing to unhcr_list_reference', async () => {
+    const result = await runToolContract(getPopulationTool, { origin: 'Atlantis' });
     const error = errorOf(result);
     expect(error.code).toBe(JsonRpcErrorCode.ValidationError);
     expect(error.data).toMatchObject({
       reason: 'unknown_country_code',
-      codes: ['SYRIA'],
+      codes: ['ATLANTIS'],
       recovery: {
         hint: 'Find the country with unhcr_list_reference (topic countries, name_contains) and pass its ISO3 code.',
       },
@@ -530,39 +530,38 @@ describe('declared errors, by reason', () => {
   });
 
   it.each([
-    [
-      'uk',
-      'UK',
-      'UK is not an ISO country code; United Kingdom of Great Britain and Northern Ireland is GBR.',
-    ],
-    ['Turkey', 'TURKEY', 'TURKEY is not an ISO country code; Türkiye is TUR.'],
+    ['Afghanistan', 'AFG', 'Turkey', 'TUR'],
+    ['Syria', 'SYR', 'UK', 'GBR'],
   ])(
-    'refuses the common name %s and names its ISO3 on both surfaces',
-    async (asylum, code, hint) => {
-      const result = await runToolContract(getPopulationTool, { asylum });
-      const error = errorOf(result);
-      expect(error.code).toBe(JsonRpcErrorCode.ValidationError);
-      expect(error.message).toBe(`Not an ISO3 code in UNHCR's country list: asylum ${code}.`);
-      expect(error.data).toMatchObject({
-        reason: 'unknown_country_code',
-        codes: [code],
-        recovery: { hint },
+    'resolves exact country names %s and %s to %s and %s with normalized scope and notice',
+    async (origin, originIso, asylum, asylumIso) => {
+      const result = await runToolContract(getPopulationTool, { origin, asylum, year_from: 2025 });
+      const structured = structuredOf(result);
+      expect(structured.applied_scope).toMatchObject({
+        origin: { mode: 'listed', codes: [originIso] },
+        asylum: { mode: 'listed', codes: [asylumIso] },
+        normalized: [
+          { input: origin, iso3: originIso },
+          { input: asylum, iso3: asylumIso },
+        ],
       });
-      expect(textOf(result.content)).toContain(`Recovery: ${hint}`);
+      expect(String(structured.notice)).toContain(`${origin} → ${originIso}`);
+      expect(String(structured.notice)).toContain(`${asylum} → ${asylumIso}`);
+      expect(textOf(result.content)).toContain(`${origin} → ${originIso}`);
     },
   );
 
   it('combines exact suggestions with routing for codes it cannot suggest', async () => {
     const result = await runToolContract(getPopulationTool, {
-      origin: 'GFR, Syria',
+      origin: 'GFR, Atlantis',
       asylum: 'LEB',
     });
     const error = errorOf(result);
     expect(error.message).toBe(
-      "Not an ISO3 code in UNHCR's country list: origin GFR, SYRIA; asylum LEB.",
+      "Not an ISO3 code in UNHCR's country list: origin GFR, ATLANTIS; asylum LEB.",
     );
     expect(error.data?.recovery?.hint).toBe(
-      "GFR is UNHCR's code for Germany; pass DEU. LEB is UNHCR's code for Lebanon; pass LBN. For SYRIA, find the country with unhcr_list_reference (topic countries, name_contains) and pass its ISO3 code.",
+      "GFR is UNHCR's code for Germany; pass DEU. LEB is UNHCR's code for Lebanon; pass LBN. For ATLANTIS, find the country with unhcr_list_reference (topic countries, name_contains) and pass its ISO3 code.",
     );
   });
 
@@ -701,9 +700,9 @@ describe('companion series', () => {
     const structured = structuredOf(result);
     const rows = structured.rows as Record<string, unknown>[];
     expect(rows.map((row) => [row.year, row.refugees, row.unrwa_refugees])).toEqual([
-      [2023, 684066, 2392531],
-      [2024, 643641, 2371387],
       [2025, 436226, 2398179],
+      [2024, 643641, 2371387],
+      [2023, 684066, 2392531],
     ]);
     expect(rows.every((row) => !('idmc_conflict_idps' in row))).toBe(true);
     expect(structured.attribution).toMatchObject({ providers: ['UNRWA'] });
@@ -720,9 +719,9 @@ describe('companion series', () => {
   it('joins IDMC beside origin rows as a series separate from idps', async () => {
     const result = await call({ origin: 'SYR' });
     expect(result.rows.map((row) => [row.year, row.idps, row.idmc_conflict_idps])).toEqual([
-      [2023, 7248188, 7248000],
-      [2024, 7408909, 7409000],
       [2025, 5542227, 5964000],
+      [2024, 7408909, 7409000],
+      [2023, 7248188, 7248000],
     ]);
     expect(result.attribution.providers).toEqual(['IDMC']);
     expect(result.data_notes.some((note) => note.startsWith('idmc_conflict_idps is IDMC'))).toBe(
@@ -734,11 +733,11 @@ describe('companion series', () => {
   it('credits both providers on world rows, and leaves a companion off rows it has no figure for', async () => {
     const result = await call({ year_from: 1951, year_to: 2025 });
     expect(result.attribution.providers).toEqual(['IDMC', 'UNRWA']);
-    const [first] = result.rows;
-    expect(first?.year).toBe(1951);
-    expect(first).not.toHaveProperty('unrwa_refugees');
-    expect(first).not.toHaveProperty('idmc_conflict_idps');
-    expect(result.rows.at(-1)).toMatchObject({
+    const oldest = result.rows.at(-1);
+    expect(oldest?.year).toBe(1951);
+    expect(oldest).not.toHaveProperty('unrwa_refugees');
+    expect(oldest).not.toHaveProperty('idmc_conflict_idps');
+    expect(result.rows[0]).toMatchObject({
       year: 2025,
       unrwa_refugees: 5964782,
       idmc_conflict_idps: 68653080,
@@ -765,7 +764,7 @@ describe('companion series', () => {
     expect(structured).not.toHaveProperty('notice');
     expect(structured).toMatchObject({ total_rows: 2, attribution: { providers: ['UNRWA'] } });
     const rows = structured.rows as Record<string, unknown>[];
-    expect(rows[1]).toEqual({
+    expect(rows[0]).toEqual({
       year: 2024,
       origin_iso3: 'PSE',
       origin_unhcr_code: 'GAZ',
@@ -818,10 +817,10 @@ describe('companion series', () => {
         row.idmc_conflict_idps,
       ]),
     ).toEqual([
-      [2024, null, 1_700_000, 1_900_000],
       [2025, null, undefined, 2_000_000],
+      [2024, null, 1_700_000, 1_900_000],
     ]);
-    expect(result.rows[1]).not.toHaveProperty('unrwa_refugees');
+    expect(result.rows[0]).not.toHaveProperty('unrwa_refugees');
     expect(result.attribution.providers).toEqual(['IDMC', 'UNRWA']);
     expect(result.footnotes_total).toBe(0);
   });
@@ -899,14 +898,14 @@ describe('nowcast', () => {
   it.each([true, false])(
     'leaves the year-end rows, their total, dataset, and truncation fields as they are with include_nowcast %s',
     async (include_nowcast) => {
-      // Asylum JOR, origins summed: 2023 (UNRWA only), 2024, and 2025, cut to the first.
+      // Asylum JOR, origins summed: 2025, 2024, and 2023 (newest first), cut to the first.
       const result = await runToolContract(getPopulationTool, {
         asylum: 'JOR',
         include_nowcast,
         limit: 1,
       });
       const structured = structuredOf(result);
-      expect((structured.rows as { year: number }[]).map((row) => row.year)).toEqual([2023]);
+      expect((structured.rows as { year: number }[]).map((row) => row.year)).toEqual([2025]);
       expect(structured).toMatchObject({
         total_rows: 3,
         truncated: true,
@@ -1247,7 +1246,9 @@ describe('nowcast', () => {
       expect(result.dataset?.row_count).toBe(3);
       expect(result).not.toHaveProperty('nowcast_dataset');
       expect(result).toMatchObject({ nowcast_total: 1 });
-      expect(getEnrichment(ctx).notice).toBe(yearEndPointer(result.dataset!.name, 3));
+      expect(getEnrichment(ctx).notice).toBe(
+        `Showing year 2025 of 2023–2025 (newest first). ${yearEndPointer(result.dataset!.name, 3)}`,
+      );
     });
 
     it.each([
@@ -1336,7 +1337,7 @@ describe('nowcast', () => {
       [
         'with both tables cut',
         { expand: 'asylum', year_from: 2024, year_to: 2025, include_nowcast: true, limit: 1 },
-        'Showing 1 of 2 rows. Dataframes are unavailable in this deployment, so narrow the filters or year window, or raise limit (max 2000), to see the rest. Showing 1 of 3 nowcast rows; raise limit (max 2000) to see the rest.',
+        'Showing year 2025 of 2024–2025 (newest first). Showing 1 of 2 rows. Dataframes are unavailable in this deployment, so narrow the filters or year window, or raise limit (max 2000), to see the rest. Showing 1 of 3 nowcast rows; raise limit (max 2000) to see the rest.',
       ],
     ] as const)(
       'without a canvas, says dataframes are unavailable once (%s)',
@@ -1415,19 +1416,19 @@ describe('sorting', () => {
     ]);
   });
 
-  it('sorts by year, then origin, then asylum by default', async () => {
+  it('sorts by year newest first, then origin, then asylum by default', async () => {
     const result = await call({ origin: 'SYR', expand: 'asylum', year_from: 2024 });
     expect(result.rows.map((row) => `${row.year} ${row.asylum_iso3}`)).toEqual([
-      '2024 DEU',
-      '2024 JOR',
-      '2024 LBN',
-      '2024 SYR',
-      '2024 TUR',
       '2025 DEU',
       '2025 JOR',
       '2025 LBN',
       '2025 SYR',
       '2025 TUR',
+      '2024 DEU',
+      '2024 JOR',
+      '2024 LBN',
+      '2024 SYR',
+      '2024 TUR',
     ]);
   });
 });
@@ -1767,5 +1768,64 @@ describe('format', () => {
       }),
     );
     expect(text).toContain('Evil \\| Name Injected [DEU · UNHCR GFR]');
+  });
+
+  it('normalizes pre-publication zeros in /population/ to null, keeps non-zero totals and post-start zeros, and names converted columns in data_notes', async () => {
+    disposeUnhcrService();
+    initFakeUpstream({
+      tables: {
+        population: [
+          // Live-captured 1999-2000 DEU/USA plus 1992 world row and 1999 UNK non-zero asylum_seekers total.
+          populationRow(1992, null, null, [17838074, '0', '0', '0', '0', '0', '0', '-', '0']),
+          populationRow(2000, null, null, [12000000, 1000000, '0', '0', '0', '0', '0', '-', '0']),
+          populationRow(1999, null, 'UNK', [0, 1027400, '0', '0', '0', '0', '0', '-', '0']),
+          populationRow(1999, null, 'DEU', [975500, '0', '0', '0', '0', '0', '0', '-', '0']),
+          populationRow(2000, null, 'DEU', [906000, 70234, '0', '0', '0', '0', '0', '-', '0']),
+          populationRow(2000, null, 'TUR', [100000, '0', '0', '0', '0', '0', '0', '-', '0']),
+        ],
+        idmc: [companionRow(1992, null, null, 25_000_000)],
+        unrwa: [],
+      },
+    });
+    const result = await runToolContract(getPopulationTool, {
+      asylum: 'DEU,UNK,TUR',
+      year_from: 1999,
+      year_to: 2000,
+    });
+    const structured = structuredOf(result);
+    const rows = structured.rows as Record<string, unknown>[];
+    const deu1999 = rows.find((r) => r.asylum_iso3 === 'DEU' && r.year === 1999);
+    const deu2000 = rows.find((r) => r.asylum_iso3 === 'DEU' && r.year === 2000);
+    const tur2000 = rows.find((r) => r.asylum_iso3 === 'TUR' && r.year === 2000);
+    const unk1999 = rows.find((r) => r.asylum_iso3 === 'UNK' && r.year === 1999);
+
+    expect(deu1999).toMatchObject({
+      asylum_seekers: null,
+      idps: 0,
+      ooc: 0,
+      returned_refugees: 0,
+      returned_idps: 0,
+      stateless: null,
+      hst: null,
+    });
+    expect(deu2000).toMatchObject({
+      asylum_seekers: 70234,
+      stateless: null,
+      hst: null,
+    });
+    // Zero on or after first year stays 0.
+    expect(tur2000?.asylum_seekers).toBe(0);
+    // Non-zero pre-first-year UNK total stays.
+    expect(unk1999?.asylum_seekers).toBe(1027400);
+
+    const notes = structured.data_notes as string[];
+    expect(notes.some((n) => n.includes('asylum_seekers') && n.includes('2000'))).toBe(true);
+    expect(notes.some((n) => n.includes('stateless') && n.includes('2004'))).toBe(true);
+    expect(notes.some((n) => n.includes('hst') && n.includes('2019'))).toBe(true);
+    expect(notes.some((n) => n.includes('idps (first published'))).toBe(false);
+  });
+
+  it('warns in the tool description and data_notes that stocks are not arrivals', () => {
+    expect(getPopulationTool.description).toContain('not arrivals');
   });
 });

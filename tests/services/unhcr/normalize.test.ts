@@ -6,6 +6,8 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  nullPrePublicationZeros,
+  POPULATION_FIRST_YEAR,
   toCount,
   toDataRow,
   toIdentity,
@@ -158,5 +160,50 @@ describe('toDataRow', () => {
     const raw = { ...solutionsRow(2024, null, null, [1, 2, 3, 4]), year: 'unknown' };
     expect(toDataRow(raw, SOLUTIONS_FIELDS, t)).toBeUndefined();
     expect(t.unexpected).toBe(0);
+  });
+});
+
+describe('nullPrePublicationZeros', () => {
+  it('converts pre-publication zeros to null across every table boundary and keeps non-zero and on-or-after zeros', () => {
+    const t = tally();
+    const make = (year: number, asy: number | string = '0') =>
+      toDataRow(
+        populationRow(year, null, 'DEU', [100, asy, '0', '0', '0', '0', '0', '-', '0']),
+        POPULATION_FIELDS,
+        t,
+      )!;
+    const beforeAll = make(1964);
+    const nonZeroPreAsy = make(1999, 1_027_400);
+    const afterAll = make(2019);
+
+    const converted = nullPrePublicationZeros([beforeAll, nonZeroPreAsy, afterAll]);
+    expect(converted).toEqual([
+      'asylum_seekers',
+      'idps',
+      'stateless',
+      'ooc',
+      'hst',
+      'returned_refugees',
+      'returned_idps',
+    ]);
+    for (const [field, firstYear] of Object.entries(POPULATION_FIRST_YEAR)) {
+      expect(beforeAll[field as keyof typeof beforeAll], `${field} before ${firstYear}`).toBeNull();
+      expect(afterAll[field as keyof typeof afterAll], `${field} in 2019`).toBe(0);
+    }
+    expect(beforeAll.refugees).toBe(100);
+    expect(nonZeroPreAsy.asylum_seekers).toBe(1_027_400);
+    expect(nonZeroPreAsy.stateless).toBeNull();
+    expect(nonZeroPreAsy.idps).toBe(0);
+  });
+
+  it('returns an empty list when all rows are on or after every first year', () => {
+    const t = tally();
+    const row = toDataRow(
+      populationRow(2019, null, 'DEU', [100, '0', '0', '0', '0', '0', '0', '-', '0']),
+      POPULATION_FIELDS,
+      t,
+    )!;
+    expect(nullPrePublicationZeros([row])).toEqual([]);
+    expect(row.hst).toBe(0);
   });
 });

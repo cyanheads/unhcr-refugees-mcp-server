@@ -191,9 +191,14 @@ const countryList = (dimension: string) =>
           .string()
           .max(MAX_COUNTRY_CODES * 7)
           .describe(
-            'One code, or several separated by commas or spaces, e.g. "SYR" or "SYR, AFG".',
+            'One code or exact country name, or several separated by commas (or spaces for codes), e.g. "SYR", "Afghanistan", or "Turkey, Sri Lanka".',
           ),
-        z.array(z.string().max(100)).max(1_000).describe('Codes as a list, e.g. ["SYR", "AFG"].'),
+        z
+          .array(z.string().max(100))
+          .max(1_000)
+          .describe(
+            'Codes or exact country names as a list, e.g. ["SYR", "AFG"] or ["Afghanistan", "Iran"].',
+          ),
       ])
       .optional(),
   ).describe(dimension);
@@ -219,10 +224,10 @@ export const yearInputs = (normalize: boolean) => ({
 /** Country filters, expand, and the year window shared by every data tool. */
 export const scopeInputs = {
   origin: countryList(
-    `Country of origin — where people fled from — as ISO3 codes (SYR, AFG), case-insensitive. ISO 3166 alpha-2 codes (SY) are rewritten to ISO3 and echoed in applied_scope. UNHCR's own codes (GFR) are rejected with the ISO3 to pass instead, and country names are rejected: resolve a name with unhcr_list_reference (topic countries, name_contains). Each listed code returns its own rows; codes are never summed together. At most ${MAX_COUNTRY_CODES} distinct codes, enough to list every country in UNHCR's country list. Omit to sum every origin into one row, or set expand to list each.`,
+    `Country of origin — where people fled from — as ISO3 codes (SYR, AFG) or exact country names (Afghanistan, Syria, Sri Lanka), case-insensitive. ISO 3166 alpha-2 codes (SY) and exact names or common aliases (Turkey, UK) are rewritten to ISO3 and echoed in applied_scope.normalized and the notice. UNHCR's own codes (GFR) are rejected with the ISO3 to pass instead, and partial or ambiguous names are rejected: look them up with unhcr_list_reference (topic countries, name_contains). Each listed country returns its own rows; countries are never summed together. At most ${MAX_COUNTRY_CODES} distinct entries, enough to list every country in UNHCR's country list. Omit to sum every origin into one row, or set expand to list each.`,
   ),
   asylum: countryList(
-    `Country of asylum — where people sought or hold protection; for returns, the country they returned from — as ISO3 codes (DEU, TUR), case-insensitive, same rules and limit as origin. Omit to sum every asylum country into one row, or set expand to list each.`,
+    `Country of asylum — where people sought or hold protection; for returns, the country they returned from — as ISO3 codes (DEU, TUR) or exact country names (Germany, Iran), case-insensitive, same rules and limit as origin. Omit to sum every asylum country into one row, or set expand to list each.`,
   ),
   expand: blankAsUnset(z.enum(['none', 'origin', 'asylum', 'both']).default('none')).describe(
     'List every country, one row each, for a dimension that origin or asylum leaves unfiltered: origin, asylum, or both. Default none, where an unfiltered dimension is summed into one row. Expanding a dimension that origin or asylum already filters is rejected.',

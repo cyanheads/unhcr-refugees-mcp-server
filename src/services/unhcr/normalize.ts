@@ -7,7 +7,49 @@
  * @module services/unhcr/normalize
  */
 
-import type { DataRow, RawRow, RowIdentity } from './types.js';
+import {
+  type DataRow,
+  POPULATION_FIELDS,
+  type PopulationField,
+  type PopulationRow,
+  type RawRow,
+  type RowIdentity,
+} from './types.js';
+
+/**
+ * First year UNHCR published named-country figures in `/population/` for
+ * columns where the endpoint sends `"0"` instead of `"-"` in earlier years.
+ * `oip` already arrives as `"-"` before 2018.
+ */
+export const POPULATION_FIRST_YEAR: Partial<Record<PopulationField, number>> = {
+  returned_refugees: 1965,
+  idps: 1993,
+  returned_idps: 1997,
+  ooc: 1997,
+  asylum_seekers: 2000,
+  stateless: 2004,
+  hst: 2019,
+};
+
+/**
+ * Turn pre-publication `"0"` cells in normalized `/population/` rows into
+ * `null`, keeping any non-zero value (such as 1993–1999 world and `UNK`
+ * `asylum_seekers` totals) and every zero in or after the column's first year.
+ * Returns the columns where at least one zero was converted, in column order.
+ */
+export function nullPrePublicationZeros(rows: PopulationRow[]): PopulationField[] {
+  const converted = new Set<PopulationField>();
+  for (const row of rows) {
+    for (const field of POPULATION_FIELDS) {
+      const firstYear = POPULATION_FIRST_YEAR[field];
+      if (firstYear !== undefined && row.year < firstYear && row[field] === 0) {
+        row[field] = null;
+        converted.add(field);
+      }
+    }
+  }
+  return POPULATION_FIELDS.filter((field) => converted.has(field));
+}
 
 /** Running count of upstream values that were neither numeric nor `"-"`. */
 export interface ValueTally {

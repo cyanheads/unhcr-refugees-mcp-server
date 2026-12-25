@@ -134,7 +134,7 @@ describe('success, both surfaces', () => {
       attribution: { providers: [] },
     });
     const rows = structured.rows as Row[];
-    expect(rows[0]).toEqual({
+    expect(rows[1]).toEqual({
       year: 2024,
       origin_iso3: 'SYR',
       origin_unhcr_code: 'SYR',
@@ -154,7 +154,7 @@ describe('success, both surfaces', () => {
       refugee_recognition_rate: 9,
       total_protection_rate: 96.1,
     });
-    expect(rates(rows[1]!)).toEqual(['persons', 12374, 1.4, 5]);
+    expect(rates(rows[0]!)).toEqual(['persons', 12374, 1.4, 5]);
 
     const text = textOf(result.content);
     for (const expected of [
@@ -206,9 +206,9 @@ describe('success, both surfaces', () => {
     expect(dataset.row_count).toBe(14);
     expect(structured).toMatchObject({ total_rows: 14, truncated: true, shown: 3, cap: 3 });
     expect((structured.rows as Row[]).map((row) => [row.year, row.asylum_iso3])).toEqual([
-      [2024, 'AUT'],
-      [2024, 'DEU'],
-      [2024, 'GBR'],
+      [2025, 'AUS'],
+      [2025, 'AUT'],
+      [2025, 'DEU'],
     ]);
     expect(structured.notice).toContain(dataset.name);
     expect(textOf(result.content)).toContain('**Rows:** 3 shown of 14 total');
@@ -220,8 +220,8 @@ describe('substantive decisions and rates', () => {
     const result = await runToolContract(getAsylumDecisionsTool, { origin: 'SYR', asylum: 'MAR' });
     const rows = structuredOf(result).rows as Row[];
     expect(rows.map((row) => [row.year, row.otherwise_closed, ...rates(row)])).toEqual([
-      [2024, 5, 'persons', 0, null, null],
       [2025, 63, 'persons', 0, null, null],
+      [2024, 5, 'persons', 0, null, null],
     ]);
     expect(textOf(result.content)).toContain('| persons | 0 | 0 | 0 | 63 | 63 | 0 | — | — |');
   });
@@ -314,10 +314,10 @@ describe('substantive decisions and rates', () => {
     const result = await runToolContract(getAsylumDecisionsTool, { asylum: 'USA' });
     const rows = structuredOf(result).rows as Row[];
     expect(rows.map((row) => [row.year, row.decision_levels, ...rates(row)])).toEqual([
-      [2015, ['EO'], 'persons', 17900, 45.1, 48.5],
-      [2015, ['IN'], 'cases', 15588, 98.1, 98.1],
       [2016, ['EO'], 'persons', 21827, 42.6, 42.6],
       [2016, ['IN'], 'cases', 11282, 99.2, 99.2],
+      [2015, ['EO'], 'persons', 17900, 45.1, 48.5],
+      [2015, ['IN'], 'cases', 15588, 98.1, 98.1],
     ]);
     // A single 2015 row over both units would read 23379 recognized of 33488 substantive (69.8%).
     const text = textOf(result.content);
@@ -481,8 +481,8 @@ describe('split_by and decision_levels', () => {
     });
     expect((structured.rows as Row[]).map((row) => [row.year, row.decision_levels.length])).toEqual(
       [
-        [2024, 8],
         [2025, 7],
+        [2024, 8],
       ],
     );
   });
@@ -522,8 +522,8 @@ describe('footnotes', () => {
     expect(
       (structured.rows as Row[]).map((row) => [row.year, row.unit, row.total_decisions]),
     ).toEqual([
-      [2023, 'persons', 319525],
       [2024, 'persons', 259449],
+      [2023, 'persons', 319525],
     ]);
     expect(structured.footnotes).toEqual([
       {
@@ -562,8 +562,8 @@ describe('footnotes', () => {
     usaUpstream();
     // 2016 carries EOIR persons beside USCIS cases: two rows with every level summed.
     expect(matches(await call({ asylum: 'USA', year_from: 2016, year_to: 2024 }))).toEqual([
-      ['2016', 2],
       ['2024', 1],
+      ['2016', 2],
     ]);
     const byLevel = await call({
       asylum: 'USA',
@@ -579,8 +579,8 @@ describe('footnotes', () => {
     usaUpstream();
     const byLevel: Input = { asylum: 'USA', year_from: 2016, split_by: ['decision_level'] };
     expect(matches(await call({ ...byLevel, decision_levels: ['EO', 'IN'] }))).toEqual([
-      ['2016', 2],
       ['2024', 2],
+      ['2016', 2],
     ]);
     // Administrative reviews run 2023–2024, so the 2016 caveat has no row left to attach to.
     expect(matches(await call({ ...byLevel, decision_levels: ['AR'] }))).toEqual([['2024', 1]]);
@@ -1041,5 +1041,45 @@ describe('declared surface', () => {
       z.toJSONSchema(getAsylumDecisionsTool.output),
     ]);
     expect(prose).not.toContain('unhcr_dataframe_drop');
+  });
+});
+
+describe('dropped-code notes (#39)', () => {
+  it('names dropped countries AUT and USA when filtering to FI, without noting DEU appeal/review drops', async () => {
+    upstream([
+      ...ASYLUM_DECISION_ROWS,
+      decisionRow(2025, null, 'DEU', ['G', 'FI', 'P'], [100000, 50000, 80000, 22313, 252313]),
+      decisionRow(2025, null, 'DEU', ['G', 'JR', 'P'], [10000, 5000, 80000, 12870, 107870]),
+      decisionRow(2025, null, 'DEU', ['G', 'RA', 'P'], [5000, 2000, 40000, 11594, 58594]),
+      decisionRow(2025, null, 'AUT', ['G', 'FA', 'P'], [8000, 2000, 7000, 3754, 20754]),
+      decisionRow(2025, null, 'USA', ['G', 'EO', 'P'], [40000, 0, 100000, 100942, 240942]),
+      decisionRow(2025, null, 'USA', ['G', 'IN', 'C'], [50000, 0, 100000, 206662, 356662]),
+    ]);
+    const result = await runToolContract(getAsylumDecisionsTool, {
+      asylum: 'DEU,USA,AUT',
+      year_from: 2025,
+      year_to: 2025,
+      decision_levels: ['FI'],
+    });
+    const structured = structuredOf(result);
+    const notes = structured.data_notes as string[];
+    expect(notes.some((n) => n.includes('No FI rows: AUT 2025 (FA); USA 2025 (EO, IN)'))).toBe(
+      true,
+    );
+    expect(notes.some((n) => n.includes('DEU'))).toBe(false);
+    expect(textOf(result.content)).toContain('No FI rows: AUT 2025 (FA); USA 2025 (EO, IN)');
+  });
+
+  it('lists every code UNHCR reports in asylumEmptyNotice when a filter drops every row', async () => {
+    const result = await runToolContract(getAsylumDecisionsTool, {
+      origin: 'SYR',
+      asylum: 'DEU',
+      year_from: 2024,
+      year_to: 2025,
+      decision_levels: ['EO'],
+    });
+    const structured = structuredOf(result);
+    expect(structured.rows).toEqual([]);
+    expect(String(structured.notice)).toContain('UNHCR reports: DEU 2024–2025 (FI, JR, RA).');
   });
 });

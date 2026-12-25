@@ -44,8 +44,17 @@ type CodeLists<D extends AsylumDimension> = { [K in D as (typeof LIST_KEY)[K]]: 
 export type AggregatedRow<D extends AsylumDimension, C extends string> = RowIdentity &
   CodeLists<D> & { unit: AsylumUnit } & Record<C, number | null>;
 
+/** Dropped-code disclosure built from the already-fetched rows before filtering. */
+export interface DroppedCodeSummary {
+  /** Data notes naming dropped countries or excluded comparable codes (for non-empty results). */
+  notes: string[];
+  /** Compact listing of every code UNHCR reports for the scope, used in `asylumEmptyNotice()`. */
+  reportedCodesSummary: string | undefined;
+}
+
 /** Result of an aggregation. */
 export interface Aggregation<R> {
+  dropped: DroppedCodeSummary;
   rows: R[];
   /** Rows left out because their unit code was neither P nor C. */
   skippedRows: number;
@@ -152,6 +161,161 @@ function filterByCode<R, K extends keyof R>(
   });
 }
 
+const DECISION_ALTERNATIVES = ['FA', 'IN', 'EO', 'NA'] as const;
+const STAGE_ALTERNATIVES = ['NR', 'NA', 'FA'] as const;
+
+/** Compact sorted unique years into spans (`2021–2023, 2025`). */
+function compactYears(years: readonly number[]): string {
+  const sorted = [...new Set(years)].sort((a, b) => a - b);
+  const spans: [number, number][] = [];
+  for (const year of sorted) {
+    const prev = spans.at(-1);
+    if (prev && prev[1] === year - 1) prev[1] = year;
+    else spans.push([year, year]);
+  }
+  return spans.map(([a, b]) => (a === b ? String(a) : `${a}–${b}`)).join(', ');
+}
+
+interface CountryYearCodes {
+  codes: string[];
+  country: string;
+  year: number;
+}
+
+/** Format `(country, year, codes)` entries as `AUT 2025 (FA); USA 2025 (EO, IN)` with compact year spans. */
+function formatCountryYearCodes(entries: readonly CountryYearCodes[]): string {
+  const grouped = new Map<string, { codesKey: string; country: string; years: number[] }>();
+  for (const entry of entries) {
+    const codesKey = entry.codes.join(', ');
+    const key = `${entry.country}|${codesKey}`;
+    let group = grouped.get(key);
+    if (!group) {
+      group = { country: entry.country, codesKey, years: [] };
+      grouped.set(key, group);
+    }
+    group.years.push(entry.year);
+  }
+  return [...grouped.values()]
+    .map((group) => {
+      const sortedYears = [...new Set(group.years)].sort((a, b) => a - b);
+      return {
+        country: group.country,
+        firstYear: sortedYears[0] ?? 0,
+        text: `${group.country} ${compactYears(sortedYears)} (${group.codesKey})`,
+      };
+    })
+    .sort((a, b) => a.country.localeCompare(b.country) || a.firstYear - b.firstYear)
+    .map((item) => item.text)
+    .join('; ');
+}
+
+/**
+ * Summarize codes removed by a `decision_levels` or `stages` filter using the
+ * already-fetched rows, with no extra upstream requests.
+ */
+function summarizeDroppedCodes<
+  R extends RowIdentity & { unit: string | null },
+  K extends keyof R,
+>(options: {
+  alternatives: readonly string[];
+  field: K;
+  hasAsylumDimension: boolean;
+  headline: string;
+  kindLabel: string;
+  requested: readonly string[];
+  rows: readonly R[];
+}): DroppedCodeSummary {
+  const { alternatives, field, hasAsylumDimension, headline, kindLabel, requested, rows } = options;
+  if (requested.length === 0) return { notes: [], reportedCodesSummary: undefined };
+
+  const uniqueRequested = [...new Set(requested)];
+  const wanted = new Set(uniqueRequested);
+  const filterLabel = uniqueRequested.join(', ');
+  const includesHeadline = wanted.has(headline);
+  const unrequestedAlternatives = new Set(alternatives.filter((code) => !wanted.has(code)));
+
+  const validRows = rows.filter((row) => row.unit !== null && UNIT_BY_CODE.has(row.unit));
+  const allReported = new Set<string>();
+  const allRemovedCodes = new Set<string>();
+
+  if (hasAsylumDimension) {
+    const byCountryYear = new Map<
+      string,
+      { country: string; kept: Set<string>; removed: Set<string>; year: number }
+    >();
+    for (const row of validRows) {
+      const rawCode = row[field];
+      if (typeof rawCode !== 'string') continue;
+      allReported.add(rawCode);
+      const country = row.asylum_iso3;
+      if (country === null) continue;
+      const key = `${country}|${row.year}`;
+      let bucket = byCountryYear.get(key);
+      if (!bucket) {
+        bucket = { country, year: row.year, kept: new Set(), removed: new Set() };
+        byCountryYear.set(key, bucket);
+      }
+      if (wanted.has(rawCode)) bucket.kept.add(rawCode);
+      else bucket.removed.add(rawCode);
+    }
+
+    const allRemoved: CountryYearCodes[] = [];
+    const partialRemoved: CountryYearCodes[] = [];
+    for (const bucket of byCountryYear.values()) {
+      if (bucket.kept.size === 0 && bucket.removed.size > 0) {
+        allRemoved.push({
+          country: bucket.country,
+          year: bucket.year,
+          codes: [...bucket.removed].sort(),
+        });
+      } else if (bucket.kept.size > 0 && includesHeadline && bucket.removed.size > 0) {
+        const alts = [...bucket.removed].filter((code) => unrequestedAlternatives.has(code)).sort();
+        if (alts.length > 0) {
+          partialRemoved.push({ country: bucket.country, year: bucket.year, codes: alts });
+        }
+      }
+    }
+
+    const notes: string[] = [];
+    if (allRemoved.length > 0) {
+      notes.push(`No ${filterLabel} rows: ${formatCountryYearCodes(allRemoved)}.`);
+    }
+    if (partialRemoved.length > 0) {
+      notes.push(
+        `Other comparable ${kindLabel} codes excluded by ${filterLabel}: ${formatCountryYearCodes(partialRemoved)}.`,
+      );
+    }
+    return {
+      notes,
+      reportedCodesSummary: allRemoved.length > 0 ? formatCountryYearCodes(allRemoved) : undefined,
+    };
+  }
+
+  for (const row of validRows) {
+    const rawCode = row[field];
+    if (typeof rawCode !== 'string') continue;
+    allReported.add(rawCode);
+    if (!wanted.has(rawCode)) allRemovedCodes.add(rawCode);
+  }
+
+  const notes: string[] = [];
+  const listed = includesHeadline
+    ? [...allRemovedCodes].filter((code) => unrequestedAlternatives.has(code)).sort()
+    : [...allRemovedCodes].sort();
+  if (listed.length > 0) {
+    notes.push(
+      includesHeadline
+        ? `Excluded comparable ${kindLabel} codes not in ${filterLabel}: ${listed.join(', ')}. Set expand: "asylum" to see which countries use them.`
+        : `Excluded ${kindLabel} codes not in ${filterLabel}: ${listed.join(', ')}. Set expand: "asylum" to see which countries use them.`,
+    );
+  }
+  const reportedList = [...allReported].sort();
+  return {
+    notes,
+    reportedCodesSummary: reportedList.length > 0 ? reportedList.join(', ') : undefined,
+  };
+}
+
 const APPLICATION_DIMENSIONS = ['authority', 'stage', 'decision_level'] as const;
 const DECISION_DIMENSIONS = ['authority', 'decision_level'] as const;
 
@@ -164,8 +328,23 @@ export type ApplicationAggregate = AggregatedRow<
 /** Sum applications over every dimension not in `splitBy`, after the `stages` filter. */
 export function aggregateApplications(
   rows: readonly AsylumApplicationRow[],
-  options: { splitBy: readonly AsylumDimension[]; stages: readonly string[] },
+  options: {
+    hasAsylumDimension?: boolean;
+    splitBy: readonly AsylumDimension[];
+    stages: readonly string[];
+  },
 ): Aggregation<ApplicationAggregate> {
+  const hasAsylumDimension =
+    options.hasAsylumDimension ?? rows.some((row) => row.asylum_iso3 !== null);
+  const dropped = summarizeDroppedCodes({
+    rows,
+    field: 'stage',
+    requested: options.stages,
+    hasAsylumDimension,
+    headline: 'N',
+    alternatives: STAGE_ALTERNATIVES,
+    kindLabel: 'application-stage',
+  });
   const filtered = filterByCode(rows, 'stage', options.stages);
   const { groups, skippedRows } = aggregate(
     filtered,
@@ -174,6 +353,7 @@ export function aggregateApplications(
     APPLICATION_FIELDS,
   );
   return {
+    dropped,
     skippedRows,
     rows: groups.map((group) => ({
       ...group.identity,
@@ -222,9 +402,21 @@ export function aggregateDecisions(
   rows: readonly AsylumDecisionRow[],
   options: {
     decisionLevels: readonly string[];
+    hasAsylumDimension?: boolean;
     splitBy: readonly (typeof DECISION_DIMENSIONS)[number][];
   },
 ): Aggregation<DecisionAggregate> {
+  const hasAsylumDimension =
+    options.hasAsylumDimension ?? rows.some((row) => row.asylum_iso3 !== null);
+  const dropped = summarizeDroppedCodes({
+    rows,
+    field: 'decision_level',
+    requested: options.decisionLevels,
+    hasAsylumDimension,
+    headline: 'FI',
+    alternatives: DECISION_ALTERNATIVES,
+    kindLabel: 'decision-level',
+  });
   const filtered = filterByCode(rows, 'decision_level', options.decisionLevels);
   const { groups, skippedRows } = aggregate(
     filtered,
@@ -233,6 +425,7 @@ export function aggregateDecisions(
     DECISION_FIELDS,
   );
   return {
+    dropped,
     skippedRows,
     rows: groups.map((group) => {
       const recognized = group.sums.dec_recognized;

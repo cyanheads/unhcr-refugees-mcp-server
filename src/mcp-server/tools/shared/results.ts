@@ -31,6 +31,7 @@ import type { NowcastRow, RowIdentity } from '@/services/unhcr/types.js';
 import { getUnhcrService, staleReferenceNotices } from '@/services/unhcr/unhcr-api-service.js';
 import { clampCount } from './counts.js';
 import { isNormalizedList, LIMIT_CAP } from './inputs.js';
+import { inline } from './markdown.js';
 import { type AppliedScope, type Attribution, yearSpan } from './outputs.js';
 import type { ResolvedScope } from './scope.js';
 
@@ -55,14 +56,14 @@ const compareCode = (a: string | null, b: string | null): number => {
 type SortIdentity = Pick<RowIdentity, 'asylum_iso3' | 'year'> & { origin_iso3?: string | null };
 
 const compareIdentity = (a: SortIdentity, b: SortIdentity): number =>
-  a.year - b.year ||
+  b.year - a.year ||
   compareCode(a.origin_iso3 ?? null, b.origin_iso3 ?? null) ||
   compareCode(a.asylum_iso3, b.asylum_iso3);
 
 /**
- * Sort a copy of the full result. `year` orders by year, then origin ISO3
- * (for rows that have one), then asylum ISO3, ascending; a count field orders
- * descending with nulls last, ties broken the same way.
+ * Sort a copy of the full result. `year` orders by year newest first, then
+ * origin ISO3 ascending (for rows that have one), then asylum ISO3 ascending;
+ * a count field orders descending with nulls last, ties broken the same way.
  */
 export function sortRows<R extends SortIdentity>(rows: readonly R[], sortBy: keyof R): R[] {
   if (sortBy === 'year') return [...rows].sort(compareIdentity);
@@ -136,6 +137,8 @@ export interface FinishInput<R extends RowIdentity> {
   dataset: ProbedDataset;
   /** Dataset name used in the empty-result notice ("population", "solutions"). */
   datasetLabel: string;
+  /** Latest published year of `/demographics/`, for recent-year period labels. */
+  demographicsLatestYear?: number | undefined;
   /**
    * Replaces the default empty-result notice, for a result a tool-local code
    * filter or the unit skip emptied after UNHCR returned rows.
@@ -159,6 +162,8 @@ export interface FinishInput<R extends RowIdentity> {
    * overflows or on request. Its notice fragments follow the population ones.
    */
   nowcast?: readonly NowcastRow[] | undefined;
+  /** Observation timestamp used for reporting-period classification; defaults to `Date.now()`. */
+  observedAt?: number | undefined;
   providers: Provider[];
   queryParams: Record<string, unknown>;
   /** Override the row years for joined sources, each with its own reported values. */
@@ -450,12 +455,13 @@ export async function finishRows<R extends RowIdentity>(
   input: FinishInput<R>,
 ): Promise<FinishResult<R>> {
   const sorted = sortRows(input.rows, input.sortBy);
-  const observedAt = Date.now();
+  const observedAt = input.observedAt ?? Date.now();
   const periods = (input.reportingSources ?? [input]).flatMap(({ dataset, rows }) =>
     reportingPeriods(
       dataset,
       rows.map((row) => row.year),
       observedAt,
+      input.demographicsLatestYear,
     ),
   );
   const total = sorted.length;
@@ -470,6 +476,12 @@ export async function finishRows<R extends RowIdentity>(
   const rows = sorted.slice(0, limit);
   const overflow = total > limit;
   const fragments = [...input.scope.clamps];
+  if (input.scope.normalized.length > 0) {
+    const rewrites = input.scope.normalized
+      .map((rewrite) => `${inline(rewrite.input)} → ${rewrite.iso3}`)
+      .join(', ');
+    fragments.push(`Resolved country inputs: ${rewrites}.`);
+  }
   if (clamp.notice) fragments.push(clamp.notice);
   if (total === 0) {
     fragments.push(input.emptyNotice ?? emptyResultNotice(input));
@@ -479,6 +491,29 @@ export async function finishRows<R extends RowIdentity>(
     fragments.push(
       `The fetch stopped at the server's row cap after ${input.fetchedRows} upstream rows, so this result is partial. Narrow the year window, or list countries instead of expanding a dimension, to get a complete result.`,
     );
+  }
+  if (overflow && input.sortBy === 'year') {
+    const shownOldest = rows.at(-1);
+    const shownNewest = rows[0];
+    const fullOldest = sorted.at(-1);
+    const fullNewest = sorted[0];
+    if (
+      shownOldest &&
+      shownNewest &&
+      fullOldest &&
+      fullNewest &&
+      (fullOldest.year !== fullNewest.year || !input.complete)
+    ) {
+      const shownSpan = yearSpan(shownOldest.year, shownNewest.year);
+      const fullSpan = yearSpan(fullOldest.year, fullNewest.year);
+      const shownLabel =
+        shownOldest.year === shownNewest.year ? `year ${shownSpan}` : `years ${shownSpan}`;
+      fragments.push(
+        input.complete
+          ? `Showing ${shownLabel} of ${fullSpan} (newest first).`
+          : `Showing ${shownLabel} of ${fullSpan} among the fetched rows only; missing rows can be from any year, including the latest.`,
+      );
+    }
   }
 
   const canvasOn = getCanvasBridge()?.available === true;

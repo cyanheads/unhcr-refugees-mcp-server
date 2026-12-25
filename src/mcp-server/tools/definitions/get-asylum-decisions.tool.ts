@@ -39,9 +39,10 @@ import {
   sharedResultFields,
 } from '../shared/outputs.js';
 import { finishRows } from '../shared/results.js';
-import { resolveScope } from '../shared/scope.js';
+import { readDemographicsLatestYear, resolveScope } from '../shared/scope.js';
 
 function dataNotes(options: {
+  droppedNotes: readonly string[];
   multiLevel: boolean;
   skippedRows: number;
   staged: boolean;
@@ -58,9 +59,10 @@ function dataNotes(options: {
   ];
   if (options.multiLevel) {
     notes.push(
-      'Some rows sum several decision levels (listed in decision_levels). Appeal-stage decisions can concern people already decided at first instance, so split_by decision_level or filter decision_levels to FI for first-instance rates.',
+      'Some rows sum several decision levels (listed in decision_levels). Appeal-stage decisions can concern people already decided at first instance, so split_by decision_level or filter decision_levels to FI for first-instance rates — noting that some countries report under other codes (IN and EO for the United States, FA for Austria and Bulgaria).',
     );
   }
+  notes.push(...options.droppedNotes);
   if (options.staged) {
     notes.push(
       'To aggregate rates across rows in SQL, recompute them from SUM(recognized), SUM(complementary_protection), and SUM(substantive_decisions) over rows where substantive_decisions is not null; never average the rate columns.',
@@ -94,14 +96,14 @@ export const decisionLists = (normalize: boolean) => ({
     'Procedure dimensions kept as separate rows: authority (government, UNHCR, or joint) and decision_level (first instance, administrative review, …). Every dimension left out is summed. Default [] sums all authorities and levels, as UNHCR does for its rates. Unit is always kept separate.',
   ),
   decision_levels: codeList(DECISION_LEVELS, 'A decision-level code.', normalize).describe(
-    'Keep only these decision levels before summing, case-insensitive: NA new applications, FI first instance, AR administrative review, RA repeat/reopened, IN US Citizenship and Immigration Services, EO US Executive Office for Immigration Review, JR judicial review, SP subsidiary protection, FA first instance and appeal, TP temporary protection, TA temporary asylum, BL backlog, TR temporary leave to remain, CA cantonal regulations (Switzerland). ["FI"] gives first-instance decisions. Omit for every level.',
+    'Keep only these decision levels before summing, case-insensitive: NA new applications, FI first instance, AR administrative review, RA repeat/reopened, IN US Citizenship and Immigration Services, EO US Executive Office for Immigration Review, JR judicial review, SP subsidiary protection, FA first instance and appeal, TP temporary protection, TA temporary asylum, BL backlog, TR temporary leave to remain, CA cantonal regulations (Switzerland). ["FI"] gives first-instance decisions, but the United States reports under IN and EO, and some countries, Austria and Bulgaria among them, report under FA; a data note names dropped countries and comparable codes. Omit for every level.',
   ),
 });
 
 export const getAsylumDecisionsTool = tool('unhcr_get_asylum_decisions', {
   title: 'UNHCR asylum decisions',
   description:
-    "Get asylum decisions per year (2000 to the latest year) by country of origin and/or asylum: recognized as refugees, complementary protection, rejected, and otherwise closed, with UNHCR's Refugee Recognition Rate and Total Protection Rate computed over substantive decisions (otherwise-closed cases excluded). By default all decision levels are summed and each row lists the levels it includes; appeal-stage decisions can concern people already decided at first instance, so split_by decision_level or filter decision_levels to FI for first-instance rates. Cases and persons are never added together.",
+    "Get asylum decisions per year (2000 to the latest year) by country of origin and/or asylum: recognized as refugees, complementary protection, rejected, and otherwise closed, with UNHCR's Refugee Recognition Rate and Total Protection Rate computed over substantive decisions (otherwise-closed cases excluded). By default all decision levels are summed and each row lists the levels it includes; appeal-stage decisions can concern people already decided at first instance, so split_by decision_level or filter decision_levels to FI for first-instance rates (noting the United States reports under IN and EO, and some countries under FA; dropped countries and comparable codes are named in data_notes). Cases and persons are never added together.",
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
 
   input: z.object({
@@ -112,7 +114,7 @@ export const getAsylumDecisionsTool = tool('unhcr_get_asylum_decisions', {
         .enum(['year', 'total_decisions', 'substantive_decisions', 'recognized', 'rejected'])
         .default('year'),
     ).describe(
-      'Order of the full result before the inline cut. year (default) orders by year, then origin ISO3, then asylum ISO3; a count field orders largest first, nulls last. Rates are not sortable, since rates on small rounded counts would crowd the top.',
+      'Order of the full result before the inline cut. year (default) orders by year newest first, then origin ISO3, then asylum ISO3; a count field orders largest first, nulls last. Rates are not sortable, since rates on small rounded counts would crowd the top.',
     ),
     ...resultInputs,
   }),
@@ -162,7 +164,7 @@ export const getAsylumDecisionsTool = tool('unhcr_get_asylum_decisions', {
       reason: 'unknown_country_code',
       code: JsonRpcErrorCode.ValidationError,
       severity: 'notice',
-      when: "An origin or asylum value is not an ISO3 code in UNHCR's country list (after ISO2 normalization)",
+      when: "An origin or asylum value is not an ISO3 code, ISO2 code, or exact country name in UNHCR's country list",
       recovery:
         'Find the country with unhcr_list_reference (topic countries, name_contains) and pass its ISO3 code.',
     },
@@ -221,15 +223,19 @@ export const getAsylumDecisionsTool = tool('unhcr_get_asylum_decisions', {
     }
 
     const { scope } = resolved;
+    const observedAt = Date.now();
     const service = getUnhcrService();
-    const [fetched, footnotes] = await Promise.all([
+    const [fetched, footnotes, demographicsLatestYear] = await Promise.all([
       service.asylumDecisions(scope.query, ctx),
       service.footnotes(ctx),
+      readDemographicsLatestYear('asylum-decisions', scope.query.yearTo, observedAt, ctx),
     ]);
     const decisionLevels = input.decision_levels ?? [];
+    const hasAsylumDimension = scope.asylum.mode !== 'summed';
     const aggregated = aggregateDecisions(fetched.rows, {
       splitBy: input.split_by,
       decisionLevels,
+      hasAsylumDimension,
     });
     const filter =
       decisionLevels.length > 0 ? `decision_levels=${decisionLevels.join(', ')}` : undefined;
@@ -237,6 +243,8 @@ export const getAsylumDecisionsTool = tool('unhcr_get_asylum_decisions', {
       aggregatedRows: aggregated.rows.length,
       fetchedRows: fetched.rows.length,
       filter,
+      hasAsylumDimension,
+      reportedCodes: aggregated.dropped.reportedCodesSummary,
       skippedRows: aggregated.skippedRows,
     });
     const finished = await finishRows(ctx, {
@@ -246,6 +254,8 @@ export const getAsylumDecisionsTool = tool('unhcr_get_asylum_decisions', {
       queryParams: { ...input },
       scope,
       rows: aggregated.rows,
+      demographicsLatestYear,
+      observedAt,
       fetchedRows: fetched.rows.length + fetched.skippedRows,
       complete: fetched.complete,
       sortBy: input.sort_by,
@@ -282,6 +292,7 @@ export const getAsylumDecisionsTool = tool('unhcr_get_asylum_decisions', {
       ...finished.output,
       measure: 'flow' as const,
       data_notes: dataNotes({
+        droppedNotes: aggregated.rows.length > 0 ? aggregated.dropped.notes : [],
         multiLevel: aggregated.rows.some((row) => row.decision_levels.length > 1),
         skippedRows: aggregated.skippedRows,
         staged: finished.output.dataset !== undefined,

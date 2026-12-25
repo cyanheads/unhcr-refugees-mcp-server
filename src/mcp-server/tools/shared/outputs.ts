@@ -71,12 +71,12 @@ export const appliedScopeSchema = z
       .array(
         z
           .object({
-            input: z.string().describe('The code as given.'),
+            input: z.string().describe('The code or country name as given.'),
             iso3: z.string().describe('The ISO3 code it was rewritten to.'),
           })
-          .describe('One ISO2 → ISO3 rewrite.'),
+          .describe('One ISO2 or exact country-name → ISO3 rewrite.'),
       )
-      .describe('ISO 3166 alpha-2 codes rewritten to ISO3.'),
+      .describe('ISO 3166 alpha-2 codes and exact country names rewritten to ISO3.'),
   })
   .describe('The scope actually sent upstream, including clamped years and code rewrites.');
 
@@ -321,13 +321,22 @@ export function asylumEmptyNotice(result: {
   aggregatedRows: number;
   fetchedRows: number;
   filter: string | undefined;
+  hasAsylumDimension?: boolean | undefined;
+  reportedCodes?: string | undefined;
   skippedRows: number;
 }): string | undefined {
-  const { aggregatedRows, fetchedRows, filter, skippedRows } = result;
+  const { aggregatedRows, fetchedRows, filter, hasAsylumDimension, reportedCodes, skippedRows } =
+    result;
   if (fetchedRows === 0 || aggregatedRows > 0) return;
-  return skippedRows > 0
-    ? `UNHCR returned ${skippedRows} row(s)${filter ? ` matching ${filter}` : ''}, all with a unit code other than P (persons) or C (cases); they were left out rather than guessed.`
-    : `No rows matched ${filter}. Drop the filter or check the codes with unhcr_list_reference (topic asylum_codes).`;
+  if (skippedRows > 0) {
+    return `UNHCR returned ${skippedRows} row(s)${filter ? ` matching ${filter}` : ''}, all with a unit code other than P (persons) or C (cases); they were left out rather than guessed.`;
+  }
+  if (reportedCodes) {
+    return hasAsylumDimension
+      ? `No rows matched ${filter}. UNHCR reports: ${reportedCodes}. Drop the filter or check the codes with unhcr_list_reference (topic asylum_codes).`
+      : `No rows matched ${filter}. UNHCR reports codes: ${reportedCodes}. Drop the filter, set expand: "asylum" to see which countries use them, or check the codes with unhcr_list_reference (topic asylum_codes).`;
+  }
+  return `No rows matched ${filter}. Drop the filter or check the codes with unhcr_list_reference (topic asylum_codes).`;
 }
 
 /**

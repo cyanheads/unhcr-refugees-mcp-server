@@ -198,7 +198,11 @@ describe('aggregateApplications', () => {
       ['cases', ['N'], 9],
     ]);
     const none = aggregateApplications(SYR_APPLICATIONS_2025, { splitBy: [], stages: ['V'] });
-    expect(none).toEqual({ rows: [], skippedRows: 0 });
+    expect(none).toMatchObject({
+      rows: [],
+      skippedRows: 0,
+      dropped: { reportedCodesSummary: 'A, J, N, NR, R, RA' },
+    });
   });
 
   it('keeps each country pair and year its own group', () => {
@@ -504,5 +508,86 @@ describe('aggregateDecisions', () => {
       refugee_recognition_rate: null,
       total_protection_rate: null,
     });
+  });
+
+  it('summarizes dropped countries, compact year spans, comparable codes, and summed-scope codes (#39)', () => {
+    const rows = [
+      dec(2025, null, 'DEU', ['G', 'FI', 'P'], [100, 50, 80, 20, 250]),
+      dec(2025, null, 'DEU', ['G', 'AR', 'P'], [10, 0, 20, 5, 35]),
+      dec(2025, null, 'DEU', ['G', 'JR', 'P'], [5, 0, 10, 2, 17]),
+      dec(2025, null, 'DEU', ['G', 'RA', 'P'], [2, 0, 5, 1, 8]),
+      dec(2023, null, 'AUT', ['G', 'FA', 'P'], [10, 5, 10, 2, 27]),
+      dec(2024, null, 'AUT', ['G', 'FA', 'P'], [10, 5, 10, 2, 27]),
+      dec(2025, null, 'AUT', ['G', 'FA', 'P'], [10, 5, 10, 2, 27]),
+      dec(2025, null, 'USA', ['G', 'EO', 'P'], [40, 0, 100, 10, 150]),
+      dec(2025, null, 'USA', ['G', 'IN', 'C'], [50, 0, 100, 20, 170]),
+      dec(2025, null, 'ETH', ['G', 'FI', 'P'], [700, 0, 2, 0, 702]),
+      dec(2025, null, 'ETH', ['G', 'NA', 'P'], [1400, 0, 67, 0, 1467]),
+    ];
+
+    const fiOnly = aggregateDecisions(rows, {
+      splitBy: [],
+      decisionLevels: ['FI'],
+      hasAsylumDimension: true,
+    });
+    expect(fiOnly.dropped.notes).toEqual([
+      'No FI rows: AUT 2023–2025 (FA); USA 2025 (EO, IN).',
+      'Other comparable decision-level codes excluded by FI: ETH 2025 (NA).',
+    ]);
+
+    // Including NA suppresses the Ethiopia partial-drop note.
+    const fiAndNa = aggregateDecisions(rows, {
+      splitBy: [],
+      decisionLevels: ['FI', 'NA'],
+      hasAsylumDimension: true,
+    });
+    expect(fiAndNa.dropped.notes).toEqual([
+      'No FI, NA rows: AUT 2023–2025 (FA); USA 2025 (EO, IN).',
+    ]);
+
+    // Without an asylum dimension, FI lists only comparable codes (FA, IN, EO, NA — never AR/JR/RA).
+    const summedFi = aggregateDecisions(
+      rows.map((r) => ({ ...r, asylum_iso3: null, asylum_unhcr_code: null, asylum_name: null })),
+      { splitBy: [], decisionLevels: ['FI'], hasAsylumDimension: false },
+    );
+    expect(summedFi.dropped.notes).toEqual([
+      'Excluded comparable decision-level codes not in FI: EO, FA, IN, NA. Set expand: "asylum" to see which countries use them.',
+    ]);
+
+    // Non-headline filter without an asylum dimension lists every removed code.
+    const summedAr = aggregateDecisions(
+      rows.map((r) => ({ ...r, asylum_iso3: null, asylum_unhcr_code: null, asylum_name: null })),
+      { splitBy: [], decisionLevels: ['AR'], hasAsylumDimension: false },
+    );
+    expect(summedAr.dropped.notes).toEqual([
+      'Excluded decision-level codes not in AR: EO, FA, FI, IN, JR, NA, RA. Set expand: "asylum" to see which countries use them.',
+    ]);
+  });
+
+  it('summarizes dropped application stages for N and comparable codes NR, NA, FA (#39)', () => {
+    const rows = [
+      app(2024, null, 'DEU', ['G', 'N', 'FI', 'P', 229740]),
+      app(2024, null, 'DEU', ['G', 'A', 'JR', 'P', 111619]),
+      app(2024, null, 'DEU', ['G', 'R', 'RA', 'P', 21179]),
+      app(2024, null, 'BGR', ['G', 'NR', 'FA', 'P', 12231]),
+      app(2024, null, 'ZAF', ['G', 'NR', 'FI', 'P', 7077]),
+    ];
+    const nOnly = aggregateApplications(rows, {
+      splitBy: ['stage'],
+      stages: ['N'],
+      hasAsylumDimension: true,
+    });
+    expect(nOnly.dropped.notes).toEqual(['No N rows: BGR 2024 (NR); ZAF 2024 (NR).']);
+
+    // Empty result lists every code UNHCR reports for the scope.
+    const empty = aggregateApplications(rows, {
+      splitBy: ['stage'],
+      stages: ['BL'],
+      hasAsylumDimension: true,
+    });
+    expect(empty.rows).toHaveLength(0);
+    expect(empty.dropped.reportedCodesSummary).toBe(
+      'BGR 2024 (NR); DEU 2024 (A, N, R); ZAF 2024 (NR)',
+    );
   });
 });

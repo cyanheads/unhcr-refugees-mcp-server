@@ -168,6 +168,12 @@ export interface DatasetResult<R> {
   unexpectedValues: number;
 }
 
+/** Result of `/population/`, including columns whose pre-publication zeros became null. */
+export interface PopulationResult extends DatasetResult<PopulationRow> {
+  /** Columns where at least one zero predating UNHCR's first published year was normalized to null. */
+  prePublicationNulls: PopulationField[];
+}
+
 /** One `/nowcasting/` row: the current-year snapshot for one asylum scope. */
 export interface NowcastRow {
   asylum_iso3: string | null;

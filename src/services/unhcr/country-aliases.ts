@@ -98,3 +98,27 @@ export const COUNTRY_ALIASES: ReadonlyMap<string, string> = new Map([
   ['st vincent grenadines', 'VCT'],
   ['st vincent the grenadines', 'VCT'],
 ]);
+
+/**
+ * Unambiguous everyday short English names for countries UNHCR stores only
+ * under a UN-formal or parenthetical spelling (e.g. `Iran (Islamic Rep. of)`,
+ * `Syrian Arab Rep.`, `Russian Federation`). Used for exact-name resolution in
+ * `origin`/`asylum` filters and kept separate from {@link COUNTRY_ALIASES} so
+ * `unhcr_list_reference` (`name_contains`) keeps its no-notice token matching.
+ */
+export const SHORT_COUNTRY_NAMES: ReadonlyMap<string, string> = new Map([
+  ['bolivia', 'BOL'],
+  ['hong kong', 'HKG'],
+  ['iran', 'IRN'],
+  ['macao', 'MAC'],
+  ['micronesia', 'FSM'],
+  ['moldova', 'MDA'],
+  ['netherlands', 'NLD'],
+  ['the netherlands', 'NLD'],
+  ['palestine', 'PSE'],
+  ['russia', 'RUS'],
+  ['syria', 'SYR'],
+  ['tanzania', 'TZA'],
+  ['venezuela', 'VEN'],
+  ['vietnam', 'VNM'],
+]);

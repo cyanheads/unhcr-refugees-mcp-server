@@ -111,14 +111,14 @@ describe('success, both surfaces', () => {
       attribution: { providers: [] },
     });
     const rows = structured.rows as Row[];
-    // Upstream sends ASY before REF; rows follow the population_types code order.
+    // Upstream sends ASY before REF; rows follow newest year first, then population_types code order.
     expect(rows.map((row) => [row.year, row.population_type])).toEqual([
-      [2024, 'REF'],
-      [2024, 'ASY'],
       [2025, 'REF'],
       [2025, 'ASY'],
+      [2024, 'REF'],
+      [2024, 'ASY'],
     ]);
-    expect(rows[0]).toEqual({
+    expect(rows[2]).toEqual({
       year: 2024,
       origin_iso3: 'SYR',
       origin_unhcr_code: 'SYR',
@@ -145,7 +145,7 @@ describe('success, both surfaces', () => {
       disaggregated: true,
       sex_disaggregated_share: 0.9991,
     });
-    expect(rows[1]).toMatchObject({
+    expect(rows[3]).toMatchObject({
       female_unknown_age: 0,
       male_unknown_age: 0,
       sex_disaggregated_share: 0.9943,
@@ -202,10 +202,10 @@ describe('success, both surfaces', () => {
     expect(
       (structured.rows as Row[]).map((row) => [row.year, row.asylum_iso3, row.population_type]),
     ).toEqual([
-      [2024, 'DEU', 'REF'],
-      [2024, 'DEU', 'ASY'],
       [2025, 'AUS', 'REF'],
       [2025, 'AUS', 'ASY'],
+      [2025, 'AUT', 'REF'],
+      [2025, 'AUT', 'ASY'],
     ]);
     expect(structured.notice).toContain(dataset.name);
     expect(textOf(result.content)).toContain('**Rows:** 4 shown of 26 total');
@@ -632,8 +632,8 @@ describe('sorting', () => {
       year_to: 2025,
     });
     expect((structured.rows as Row[]).map((row) => row.year)).toEqual([
-      ...Array(6).fill(2001),
       ...Array(9).fill(2025),
+      ...Array(6).fill(2001),
     ]);
   });
 });
@@ -679,12 +679,16 @@ describe('staging', () => {
 });
 
 describe('declared errors, by reason', () => {
-  it('fails unknown_country_code, refusing UK and naming GBR', async () => {
-    const error = errorOf(await runToolContract(getDemographicsTool, { asylum: 'UK' }));
+  it('resolves UK to GBR and fails unknown_country_code for an unrecognized name', async () => {
+    const ok = await runToolContract(getDemographicsTool, { asylum: 'UK', year_from: 2025 });
+    expect(structuredOf(ok).applied_scope).toMatchObject({
+      asylum: { mode: 'listed', codes: ['GBR'] },
+      normalized: [{ input: 'UK', iso3: 'GBR' }],
+    });
+    const error = errorOf(await runToolContract(getDemographicsTool, { asylum: 'Atlantis' }));
     expect(error.code).toBe(JsonRpcErrorCode.ValidationError);
-    expect(error.data).toMatchObject({ reason: 'unknown_country_code', codes: ['UK'] });
-    expect(error.data?.recovery?.hint).toContain('GBR');
-    expect(dataRequests()).toHaveLength(0);
+    expect(error.data).toMatchObject({ reason: 'unknown_country_code', codes: ['ATLANTIS'] });
+    expect(error.data?.recovery?.hint).toContain('unhcr_list_reference');
   });
 
   it('fails invalid_year_window without any upstream request', async () => {

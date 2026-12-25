@@ -336,18 +336,20 @@ describe('sortRows', () => {
   ];
   const key = (r: Row) => `${r.year}/${r.origin_iso3}/${r.asylum_iso3}`;
 
-  it('orders by year, then origin, then asylum, with summed dimensions first', () => {
+  it('orders by year newest first, then origin, then asylum, with summed dimensions first', () => {
     expect(sortRows(rows, 'year').map(key)).toEqual([
+      '2025/SYR/TUR',
       '2024/null/null',
       '2024/AFG/DEU',
       '2024/SYR/AUT',
       '2024/SYR/DEU',
-      '2025/SYR/TUR',
     ]);
   });
 
-  it('orders a count field largest first, ties by identity, nulls last', () => {
-    expect(sortRows(rows, 'refugees').map(key)).toEqual([
+  it('orders a count field largest first, ties by identity (newest year first), nulls last', () => {
+    const withTie = [...rows, row(2025, 'AFG', 'DEU', 30)];
+    expect(sortRows(withTie, 'refugees').map(key)).toEqual([
+      '2025/AFG/DEU',
       '2024/null/null',
       '2024/AFG/DEU',
       '2025/SYR/TUR',
@@ -705,6 +707,112 @@ describe('finishRows levers at the limit cap', () => {
       const { notice } = await finish(LIMIT_CAP, LIMIT_CAP + 1);
       expect(notice).toBe(
         'The full set could not be staged as a dataframe; narrow the filters or year window so it fits inline.',
+      );
+    });
+  });
+
+  describe('year-span cut notices', () => {
+    const multiYearRows = [2020, 2021, 2022, 2023, 2024, 2025].map((year) => ({
+      year,
+      origin_iso3: 'SYR',
+      origin_unhcr_code: 'SYR',
+      origin_name: 'Syrian Arab Rep.',
+      asylum_iso3: null,
+      asylum_unhcr_code: null,
+      asylum_name: null,
+      refugees: year,
+    }));
+
+    it('names the years shown and full span when limit cuts a year-sorted result', async () => {
+      initCanvasBridge(undefined);
+      const ctx = createMockContext();
+      const result = await finishRows(ctx, {
+        dataset: 'population',
+        sourceTool: 'unhcr_get_population',
+        datasetLabel: 'population',
+        queryParams: {},
+        scope: {
+          origin: { mode: 'listed', codes: ['SYR'] },
+          asylum: { mode: 'summed', codes: [] },
+          normalized: [],
+          coverage: { firstYear: 1951, latestYear: 2025 },
+          clamps: [],
+          query: {
+            origin: { mode: 'listed', codes: ['SYR'] },
+            asylum: { mode: 'summed', codes: [] },
+            yearFrom: 2020,
+            yearTo: 2025,
+          },
+          applied: appliedScope(
+            {
+              origin: { mode: 'listed', codes: ['SYR'] },
+              asylum: { mode: 'summed', codes: [] },
+              normalized: [],
+            },
+            2020,
+            2025,
+          ),
+        },
+        rows: multiYearRows,
+        fetchedRows: multiYearRows.length,
+        complete: true,
+        sortBy: 'year',
+        limit: 3,
+        stage: false,
+        countFields: ['refugees'],
+        providers: [],
+        notices: [],
+        yearlessRows: 0,
+      });
+      expect(result.output.rows.map((r) => r.year)).toEqual([2025, 2024, 2023]);
+      expect(getEnrichment(ctx).notice).toContain(
+        'Showing years 2023–2025 of 2020–2025 (newest first).',
+      );
+    });
+
+    it('warns that missing rows can be from any year when complete is false and limit cuts a year-sorted result', async () => {
+      initCanvasBridge(undefined);
+      const ctx = createMockContext();
+      await finishRows(ctx, {
+        dataset: 'population',
+        sourceTool: 'unhcr_get_population',
+        datasetLabel: 'population',
+        queryParams: {},
+        scope: {
+          origin: { mode: 'listed', codes: ['SYR'] },
+          asylum: { mode: 'summed', codes: [] },
+          normalized: [],
+          coverage: { firstYear: 1951, latestYear: 2025 },
+          clamps: [],
+          query: {
+            origin: { mode: 'listed', codes: ['SYR'] },
+            asylum: { mode: 'summed', codes: [] },
+            yearFrom: 2020,
+            yearTo: 2025,
+          },
+          applied: appliedScope(
+            {
+              origin: { mode: 'listed', codes: ['SYR'] },
+              asylum: { mode: 'summed', codes: [] },
+              normalized: [],
+            },
+            2020,
+            2025,
+          ),
+        },
+        rows: multiYearRows,
+        fetchedRows: multiYearRows.length,
+        complete: false,
+        sortBy: 'year',
+        limit: 2,
+        stage: false,
+        countFields: ['refugees'],
+        providers: [],
+        notices: [],
+        yearlessRows: 0,
+      });
+      expect(getEnrichment(ctx).notice).toContain(
+        'Showing years 2024–2025 of 2020–2025 among the fetched rows only; missing rows can be from any year, including the latest.',
       );
     });
   });

@@ -38,9 +38,10 @@ import {
   sharedResultFields,
 } from '../shared/outputs.js';
 import { finishRows } from '../shared/results.js';
-import { resolveScope } from '../shared/scope.js';
+import { readDemographicsLatestYear, resolveScope } from '../shared/scope.js';
 
 function dataNotes(options: {
+  droppedNotes: readonly string[];
   otherStages: boolean;
   skippedRows: number;
   unexpectedValues: number;
@@ -55,9 +56,10 @@ function dataNotes(options: {
   ];
   if (options.otherStages) {
     notes.push(
-      'Repeat and appeal applications can concern people already counted as new applicants; filter stages to N for new applications.',
+      'Repeat and appeal applications can concern people already counted as new applicants; filter stages to N for new applications — noting that some countries report new and repeat claims together as NR (Bulgaria and South Africa among them), and 2000–2005 rows are mostly coded V.',
     );
   }
+  notes.push(...options.droppedNotes);
   if (options.skippedRows > 0) {
     notes.push(
       `${options.skippedRows} upstream row(s) carried a unit code other than P (persons) or C (cases) and were left out.`,
@@ -75,7 +77,7 @@ export const applicationLists = (normalize: boolean) => ({
     'Procedure dimensions kept as separate rows: authority (government, UNHCR, or joint), stage (new, repeat, appeal, …), decision_level. Every dimension left out is summed. Default ["stage"]; [] gives one total per year and scope for each unit. Unit is always kept separate.',
   ),
   stages: codeList(APPLICATION_STAGES, 'An application-stage code.', normalize).describe(
-    'Keep only these application stages before summing, case-insensitive: N new, R repeat, A appeal, NA new and appeal together, NR new and repeat together, FA first and appeal, J judiciary, BL backlog, SP subsidiary protection; V and RA appear in the data without a published definition. ["N"] gives new applications only, the basis of UNHCR\'s headline figure. Omit for every stage.',
+    'Keep only these application stages before summing, case-insensitive: N new, R repeat, A appeal, NA new and appeal together, NR new and repeat together, FA first and appeal, J judiciary, BL backlog, SP subsidiary protection; V and RA appear in the data without a published definition. ["N"] gives new applications only, the basis of UNHCR\'s headline figure, but some countries report new and repeat claims together as NR (Bulgaria and South Africa among them) and for 2000 to 2005 nearly all rows are coded V (2005: 176 V rows, 2 N), so ["N"] returns almost nothing for those years; a data note names dropped countries and comparable codes. Omit for every stage.',
   ),
 });
 
@@ -89,7 +91,7 @@ export const getAsylumApplicationsTool = tool('unhcr_get_asylum_applications', {
     ...scopeInputs,
     ...applicationLists(true),
     sort_by: blankAsUnset(z.enum(['year', 'applied']).default('year')).describe(
-      'Order of the full result before the inline cut. year (default) orders by year, then origin ISO3, then asylum ISO3; applied orders largest first, nulls last.',
+      'Order of the full result before the inline cut. year (default) orders by year newest first, then origin ISO3, then asylum ISO3; applied orders largest first, nulls last.',
     ),
     ...resultInputs,
   }),
@@ -121,7 +123,7 @@ export const getAsylumApplicationsTool = tool('unhcr_get_asylum_applications', {
       reason: 'unknown_country_code',
       code: JsonRpcErrorCode.ValidationError,
       severity: 'notice',
-      when: "An origin or asylum value is not an ISO3 code in UNHCR's country list (after ISO2 normalization)",
+      when: "An origin or asylum value is not an ISO3 code, ISO2 code, or exact country name in UNHCR's country list",
       recovery:
         'Find the country with unhcr_list_reference (topic countries, name_contains) and pass its ISO3 code.',
     },
@@ -180,18 +182,27 @@ export const getAsylumApplicationsTool = tool('unhcr_get_asylum_applications', {
     }
 
     const { scope } = resolved;
+    const observedAt = Date.now();
     const service = getUnhcrService();
-    const [fetched, footnotes] = await Promise.all([
+    const [fetched, footnotes, demographicsLatestYear] = await Promise.all([
       service.asylumApplications(scope.query, ctx),
       service.footnotes(ctx),
+      readDemographicsLatestYear('asylum-applications', scope.query.yearTo, observedAt, ctx),
     ]);
     const stages = input.stages ?? [];
-    const aggregated = aggregateApplications(fetched.rows, { splitBy: input.split_by, stages });
+    const hasAsylumDimension = scope.asylum.mode !== 'summed';
+    const aggregated = aggregateApplications(fetched.rows, {
+      splitBy: input.split_by,
+      stages,
+      hasAsylumDimension,
+    });
     const filter = stages.length > 0 ? `stages=${stages.join(', ')}` : undefined;
     const emptyNotice = asylumEmptyNotice({
       aggregatedRows: aggregated.rows.length,
       fetchedRows: fetched.rows.length,
       filter,
+      hasAsylumDimension,
+      reportedCodes: aggregated.dropped.reportedCodesSummary,
       skippedRows: aggregated.skippedRows,
     });
     const finished = await finishRows(ctx, {
@@ -201,6 +212,8 @@ export const getAsylumApplicationsTool = tool('unhcr_get_asylum_applications', {
       queryParams: { ...input },
       scope,
       rows: aggregated.rows,
+      demographicsLatestYear,
+      observedAt,
       fetchedRows: fetched.rows.length + fetched.skippedRows,
       complete: fetched.complete,
       sortBy: input.sort_by,
@@ -224,6 +237,7 @@ export const getAsylumApplicationsTool = tool('unhcr_get_asylum_applications', {
       ...finished.output,
       measure: 'flow' as const,
       data_notes: dataNotes({
+        droppedNotes: aggregated.rows.length > 0 ? aggregated.dropped.notes : [],
         otherStages: aggregated.rows.some((row) => row.stages.some((code) => code !== 'N')),
         skippedRows: aggregated.skippedRows,
         unexpectedValues: fetched.unexpectedValues,

@@ -2,7 +2,7 @@
  * @fileoverview Reporting periods over the real tool contract and staged data.
  * @module tests/tools/reporting-periods.test
  */
-import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
+import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dataframeDescribeTool } from '@/mcp-server/tools/definitions/dataframe-describe.tool.js';
 import { dataframeQueryTool } from '@/mcp-server/tools/definitions/dataframe-query.tool.js';
@@ -13,16 +13,20 @@ import { getPopulationTool } from '@/mcp-server/tools/definitions/get-population
 import { getSolutionsTool } from '@/mcp-server/tools/definitions/get-solutions.tool.js';
 import { listReferenceTool } from '@/mcp-server/tools/definitions/list-reference.tool.js';
 import { initCanvasBridge } from '@/services/canvas-bridge/canvas-bridge.js';
+import { reportingPeriods } from '@/services/unhcr/reporting-periods.js';
 import { disposeUnhcrService } from '@/services/unhcr/unhcr-api-service.js';
 import {
   applicationRow,
   companionRow,
   decisionRow,
+  demographicsRow,
+  NO_BREAKDOWN,
   NOWCAST_ROWS,
   populationRow,
   solutionsRow,
 } from '../fixtures/unhcr.js';
 import { flowContext, seededFrom, stagePopulation } from '../helpers/dataframes.js';
+import { hangUntilAborted } from '../helpers/fake-unhcr.js';
 import { errorOf, structuredOf, textOf } from '../helpers/results.js';
 import { createTestCanvas, initFakeUpstream, shutdownCanvas } from '../helpers/services.js';
 
@@ -118,8 +122,8 @@ describe('statistical reporting periods', () => {
     for (const period of periods) expect(textOf(result.content)).toContain(period);
   });
 
-  it('preserves captured periods after rollover through staged SQL descendants', async () => {
-    vi.mocked(Date.now).mockReturnValue(Date.parse('2026-12-31T23:59:59Z'));
+  it('preserves captured periods after demographics advances through staged SQL descendants', async () => {
+    vi.mocked(Date.now).mockRestore();
     const canvas = createTestCanvas();
     initCanvasBridge(canvas, { ttlMs: 60_000 });
     initFakeUpstream({ tables: midYearRows });
@@ -128,11 +132,12 @@ describe('statistical reporting periods', () => {
       const name = await stagePopulation(ctx, { year_from: 2026 });
       const period =
         '2026 · UNHCR population: stocks at 30 June; returns from January through June.';
-      vi.mocked(Date.now).mockReturnValue(Date.parse('2027-01-01T00:00:00Z'));
+      // Once demographics includes 2026, live queries read 2026 as annual while the staged snapshot keeps its June label.
       disposeUnhcrService();
       initFakeUpstream({
         tables: {
           ...midYearRows,
+          demographics: [demographicsRow(2026, null, null, 'REF', 100, NO_BREAKDOWN)],
           population: [
             midYearRows.population[0]!,
             populationRow(2026, null, null, [910, 80, 29, 12, 8, 0, 0, 0, 0]),
@@ -142,12 +147,14 @@ describe('statistical reporting periods', () => {
       const latest = await runToolContract(getPopulationTool, { year_from: 2026 });
       expect(structuredOf(latest)).toMatchObject({
         rows: [{ year: 2026, refugees: 910 }],
-        reporting_periods: expect.arrayContaining([
-          '2026 · UNHCR population: reporting period unverified.',
-        ]),
+        reporting_periods: [
+          '2026 · UNHCR population: stocks at 31 December; returns from January through December.',
+          '2026 · UNRWA refugee registrations: year-end reporting period.',
+          '2026 · IDMC conflict displacement: year-end stocks.',
+        ],
       });
-      expect(textOf(latest.content)).toContain('reporting period unverified.');
-      expect(textOf(latest.content)).not.toContain('31 December');
+      expect(textOf(latest.content)).toContain('31 December');
+      expect(textOf(latest.content)).not.toContain('30 June');
       const described = await runToolContract(seededFrom(dataframeDescribeTool, ctx), { name });
       expect(structuredOf(described).dataframes).toMatchObject([
         { reporting_periods: expect.arrayContaining([period]) },
@@ -236,16 +243,116 @@ describe('statistical reporting periods', () => {
       complete: true,
       total_rows: 2,
       rows: [
-        { year: 2025, refugees: 500, idmc_conflict_idps: 99, unrwa_refugees: 61 },
         { year: 2026, refugees: 600, idmc_conflict_idps: 99, unrwa_refugees: 62 },
+        { year: 2025, refugees: 500, idmc_conflict_idps: 99, unrwa_refugees: 61 },
       ],
       nowcast: [{ year: 2026, month: 'August' }],
     });
     expect(fake.urlsFor('idmc')).toHaveLength(1);
     expect(fake.urlsFor('unrwa')).toHaveLength(1);
-    expect(fake.urlsFor('demographics')).toHaveLength(0);
+    expect(fake.urlsFor('demographics')).toHaveLength(2);
     expect(fake.urlsFor('population')).toHaveLength(3);
     expect(fake.urlsFor('footnotes')).toHaveLength(1);
     expect(textOf(result.content)).toContain('August 2026');
+  });
+
+  it('keeps 2026 mid-year labels on 1 January 2027 and expires IDMC on 1 May 2027', () => {
+    const jan1 = Date.UTC(2027, 0, 1);
+    const apr30 = Date.UTC(2027, 3, 30, 23, 59, 59);
+    const may1 = Date.UTC(2027, 4, 1);
+    expect(reportingPeriods('population', [2025, 2026], jan1, 2025)).toEqual([
+      '2025 · UNHCR population: stocks at 31 December; returns from January through December.',
+      '2026 · UNHCR population: stocks at 30 June; returns from January through June.',
+    ]);
+    expect(reportingPeriods('unrwa', [2025, 2026], jan1, 2025)).toEqual([
+      '2025 · UNRWA refugee registrations: year-end reporting period.',
+      '2026 · UNRWA refugee registrations: June 2026 reporting period.',
+    ]);
+    expect(reportingPeriods('idmc', [2025, 2026], apr30, 2025)).toEqual([
+      '2025 · IDMC conflict displacement: year-end stocks.',
+      '2026 · IDMC conflict displacement: end-2025 stock carried forward.',
+    ]);
+    expect(reportingPeriods('idmc', [2025, 2026], may1, 2025)).toEqual([
+      '2025 · IDMC conflict displacement: year-end stocks.',
+      '2026 · IDMC conflict displacement: reporting period unverified.',
+    ]);
+    expect(reportingPeriods('population', [2026], may1, 2025)).toEqual([
+      '2026 · UNHCR population: stocks at 30 June; returns from January through June.',
+    ]);
+  });
+
+  it('promotes 2026 to annual and labels 2027 mid-year once demographics reaches 2026', () => {
+    const jun20 = Date.UTC(2027, 5, 20);
+    expect(reportingPeriods('population', [2026, 2027], jun20, 2026)).toEqual([
+      '2026 · UNHCR population: stocks at 31 December; returns from January through December.',
+      '2027 · UNHCR population: stocks at 30 June; returns from January through June.',
+    ]);
+    expect(reportingPeriods('unrwa', [2026, 2027], jun20, 2026)).toEqual([
+      '2026 · UNRWA refugee registrations: year-end reporting period.',
+      '2027 · UNRWA refugee registrations: June 2027 reporting period.',
+    ]);
+    expect(reportingPeriods('idmc', [2026, 2027], jun20, 2026)).toEqual([
+      '2026 · IDMC conflict displacement: year-end stocks.',
+      '2027 · IDMC conflict displacement: end-2026 stock carried forward.',
+    ]);
+    expect(reportingPeriods('population', [2028], jun20, 2026)).toEqual([
+      '2028 · UNHCR population: reporting period unverified.',
+    ]);
+  });
+
+  it('reads no demographics coverage when the resolved window ends at or before UTC year minus 2', async () => {
+    const { fake } = initFakeUpstream();
+    const result = await runToolContract(getPopulationTool, { year_from: 2023, year_to: 2024 });
+    expect(structuredOf(result).reporting_periods).toEqual([
+      '2023–2024 · UNHCR population: stocks at 31 December; returns from January through December.',
+      '2023–2024 · UNRWA refugee registrations: year-end reporting period.',
+      '2023–2024 · IDMC conflict displacement: year-end stocks.',
+    ]);
+    expect(fake.urlsFor('demographics')).toHaveLength(0);
+  });
+
+  it('succeeds when demographics coverage fails, keeping UTC year minus 2 annual and marking later years unverified', async () => {
+    const { fake } = initFakeUpstream({
+      tables: {
+        population: [
+          populationRow(2024, null, null, [400, 40, 20, 10, 8, 0, 0, 0, 0]),
+          ...midYearRows.population,
+        ],
+        idmc: [companionRow(2024, null, null, 98), ...midYearRows.idmc],
+        unrwa: [companionRow(2024, null, null, 60), ...midYearRows.unrwa],
+      },
+    });
+    fake.intercept({
+      endpoint: 'demographics',
+      respond: () => new Response('<html>503</html>', { status: 503 }),
+    });
+    const result = await runToolContract(getPopulationTool, { year_from: 2024 });
+    expect(structuredOf(result).reporting_periods).toEqual([
+      '2024 · UNHCR population: stocks at 31 December; returns from January through December.',
+      '2025–2026 · UNHCR population: reporting period unverified.',
+      '2024 · UNRWA refugee registrations: year-end reporting period.',
+      '2025–2026 · UNRWA refugee registrations: reporting period unverified.',
+      '2024 · IDMC conflict displacement: year-end stocks.',
+      '2025–2026 · IDMC conflict displacement: reporting period unverified.',
+    ]);
+  });
+
+  it('propagates caller cancellation during the demographics coverage read', async () => {
+    const { fake } = initFakeUpstream({ tables: midYearRows });
+    const controller = new AbortController();
+    fake.intercept({
+      endpoint: 'demographics',
+      respond: (request) => {
+        queueMicrotask(() => controller.abort(new DOMException('caller cancelled', 'AbortError')));
+        return hangUntilAborted(request);
+      },
+    });
+    const ctx = createMockContext({
+      errors: getPopulationTool.errors,
+      signal: controller.signal,
+    });
+    await expect(
+      getPopulationTool.handler(getPopulationTool.input.parse({ year_from: 2025 }), ctx),
+    ).rejects.toMatchObject({ name: 'AbortError', message: 'caller cancelled' });
   });
 });

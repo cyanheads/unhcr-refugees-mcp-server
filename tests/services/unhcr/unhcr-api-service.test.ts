@@ -290,7 +290,13 @@ describe('page walk', () => {
       { ...syrQuery, yearFrom: 1951, yearTo: 1960 },
       createMockContext(),
     );
-    expect(result).toEqual({ rows: [], complete: true, unexpectedValues: 0, skippedRows: 0 });
+    expect(result).toEqual({
+      rows: [],
+      complete: true,
+      unexpectedValues: 0,
+      skippedRows: 0,
+      prePublicationNulls: [],
+    });
     expect(fake.calls).toHaveLength(1);
   });
 
@@ -558,6 +564,30 @@ describe('pacing and the call deadline', () => {
       await expect(service.population(syrQuery, createMockContext())).resolves.toMatchObject({
         complete: true,
       });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('serves cached reference and data reads after the 45 s budget is spent, while uncached reads still fail without fetching', async () => {
+    const { fake, service } = setup();
+    const ctx = createMockContext();
+    await Promise.all([
+      service.countries(ctx),
+      service.regions(ctx),
+      service.population(syrQuery, ctx),
+    ]);
+    const callsBefore = fake.calls.length;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 45_001);
+    try {
+      await expect(service.countries(ctx)).resolves.toMatchObject({ list: expect.any(Array) });
+      await expect(service.regions(ctx)).resolves.toMatchObject({ regions: expect.any(Array) });
+      await expect(service.population(syrQuery, ctx)).resolves.toMatchObject({ complete: true });
+      expect(fake.calls).toHaveLength(callsBefore);
+
+      const uncached = await rejectionOf(service.solutions(syrQuery, ctx));
+      expect(uncached.code).toBe(JsonRpcErrorCode.Timeout);
+      expect(fake.calls).toHaveLength(callsBefore);
     } finally {
       clock.mockRestore();
     }
