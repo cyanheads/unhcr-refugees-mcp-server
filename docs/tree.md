@@ -1,6 +1,6 @@
 # unhcr-refugees-mcp-server - Directory Structure
 
-Generated on: 2026-11-27 19:01:30
+Generated on: 2026-12-25 08:55:37
 
 ```text
 unhcr-refugees-mcp-server/
@@ -35,7 +35,11 @@ unhcr-refugees-mcp-server/
 ├── framework-skills/
 │   ├── add-app-tool/
 │   │   └── SKILL.md
+│   ├── add-export/
+│   │   └── SKILL.md
 │   ├── add-prompt/
+│   │   └── SKILL.md
+│   ├── add-provider/
 │   │   └── SKILL.md
 │   ├── add-resource/
 │   │   └── SKILL.md
@@ -119,8 +123,9 @@ unhcr-refugees-mcp-server/
 │   │   ├── references/
 │   │   │   └── outline-on-overflow.md
 │   │   └── SKILL.md
-│   └── tool-defs-analysis/
-│       └── SKILL.md
+│   ├── tool-defs-analysis/
+│   │   └── SKILL.md
+│   └── README.md
 ├── scripts/
 │   ├── build-changelog.ts
 │   ├── build.ts
@@ -248,6 +253,7 @@ unhcr-refugees-mcp-server/
 ├── server.json
 ├── tsconfig.build.json
 ├── tsconfig.json
+├── tsconfig.scripts.json
 ├── vitest.config.ts
 └── vitest.live.config.ts
 ```

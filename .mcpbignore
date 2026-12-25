@@ -15,6 +15,7 @@
 /changelog/
 /coverage/
 /.vitest/
+/.tsbuildinfo*
 /node_modules/.vitest-cache/
 /logs/
 /.cache/
