@@ -1,6 +1,6 @@
 # unhcr-refugees-mcp-server - Directory Structure
 
-Generated on: 2026-12-25 08:55:37
+Generated on: 2026-12-30 06:50:48
 
 ```text
 unhcr-refugees-mcp-server/
@@ -30,6 +30,8 @@ unhcr-refugees-mcp-server/
 │   ├── 0.4.x/
 │   ├── 0.5.x/
 │   └── template.md
+├── data/
+│   └── displacement-flows.json.gz
 ├── docs/
 │   └── design.md
 ├── framework-skills/
@@ -137,11 +139,11 @@ unhcr-refugees-mcp-server/
 │   ├── clean-mcpb.ts
 │   ├── clean.ts
 │   ├── devcheck.ts
+│   ├── generate-displacement-flows.py
 │   ├── install-otel.ts
 │   ├── lint-mcp.ts
 │   ├── lint-packaging.ts
 │   ├── list-skills.ts
-│   ├── prune-musl-packages.ts
 │   ├── release-github.ts
 │   └── tree.ts
 ├── skills/
@@ -159,6 +161,7 @@ unhcr-refugees-mcp-server/
 │   │       │   ├── get-asylum-applications.tool.ts
 │   │       │   ├── get-asylum-decisions.tool.ts
 │   │       │   ├── get-demographics.tool.ts
+│   │       │   ├── get-displacement-flows.tool.ts
 │   │       │   ├── get-population.tool.ts
 │   │       │   ├── get-solutions.tool.ts
 │   │       │   ├── index.ts
@@ -179,6 +182,8 @@ unhcr-refugees-mcp-server/
 │   │       ├── codes.ts
 │   │       ├── country-aliases.ts
 │   │       ├── country-input.ts
+│   │       ├── displacement-flows.ts
+│   │       ├── displacement-release.json
 │   │       ├── footnote-match.ts
 │   │       ├── normalize.ts
 │   │       ├── reporting-periods.ts
@@ -214,6 +219,7 @@ unhcr-refugees-mcp-server/
 │   │       ├── response-cache.test.ts
 │   │       └── unhcr-api-service.test.ts
 │   ├── tools/
+│   │   ├── country-filters.test.ts
 │   │   ├── dataframe-describe.tool.test.ts
 │   │   ├── dataframe-drop.tool.test.ts
 │   │   ├── dataframe-query.tool.test.ts
@@ -221,6 +227,7 @@ unhcr-refugees-mcp-server/
 │   │   ├── get-asylum-applications.tool.test.ts
 │   │   ├── get-asylum-decisions.tool.test.ts
 │   │   ├── get-demographics.tool.test.ts
+│   │   ├── get-displacement-flows.tool.test.ts
 │   │   ├── get-population.tool.test.ts
 │   │   ├── get-solutions.tool.test.ts
 │   │   ├── list-reference.tool.test.ts

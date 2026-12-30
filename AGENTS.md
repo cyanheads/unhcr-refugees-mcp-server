@@ -2,9 +2,9 @@
 
 **Server:** unhcr-refugees-mcp-server
 **Version:** 0.5.1
-**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.27`
-**Engines:** Bun ≥1.4.4, Node ≥24.0.0
-**MCP SDK:** `@modelcontextprotocol/server` ^2.5.0
+**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.29`
+**Engines:** Bun ≥1.5.0, Node ≥24.0.0
+**MCP SDK:** `@modelcontextprotocol/server` ^2.6.0
 **Zod:** ^4.6.7
 
 > **Read the framework docs first:** `node_modules/@cyanheads/mcp-ts-core/CLAUDE.md` contains the full API reference — builders, Context, error codes, exports, patterns. This file covers server-specific conventions only.
@@ -48,6 +48,8 @@ Tailor suggestions to what's actually missing or stale — don't recite the full
 
 Every `unhcr_get_*` tool has the same shape, shown here condensed from `unhcr_get_solutions`: the shared `scopeInputs` / `resultInputs`, `resolveScope()` to validate codes, `expand`, and the year window before any data fetch, and `finishRows()` to sort, cut to `limit`, stage the overflow as a `df_<id>` dataframe, and write the one enrichment notice.
 
+The five API data tools also match footnotes. `unhcr_get_displacement_flows` uses `commonResultFields` without API footnotes. Its records and release metadata ship together. Run `uv run scripts/generate-displacement-flows.py refugees_2026.6.1.tar.gz` on the CRAN source archive to regenerate them. Check the source period before changing the checksum and final month.
+
 ```ts
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
@@ -57,7 +59,7 @@ import { getUnhcrService } from '@/services/unhcr/unhcr-api-service.js';
 import { blankAsUnset, resultInputs, scopeInputs } from '../shared/inputs.js';
 import { countField, dataEnrichment, identityFields, sharedResultFields } from '../shared/outputs.js';
 import { finishRows } from '../shared/results.js';
-import { resolveScope } from '../shared/scope.js';
+import { readDemographicsLatestYear, resolveScope } from '../shared/scope.js';
 
 export const getSolutionsTool = tool('unhcr_get_solutions', {
   title: 'UNHCR durable solutions',
@@ -86,7 +88,7 @@ export const getSolutionsTool = tool('unhcr_get_solutions', {
       reason: 'unknown_country_code',
       code: JsonRpcErrorCode.ValidationError,
       severity: 'notice',
-      when: "An origin or asylum value is not an ISO3 code in UNHCR's country list (after ISO2 normalization)",
+      when: "An origin or asylum value is not a recognized ISO3 code, ISO2 code or exact country name",
       recovery: 'Find the country with unhcr_list_reference (topic countries, name_contains) and pass its ISO3 code.',
     },
     // invalid_year_window, year_out_of_coverage, conflicting_scope, too_many_country_codes, upstream_busy (thrownBy: 'service')
@@ -104,16 +106,21 @@ export const getSolutionsTool = tool('unhcr_get_solutions', {
 
     const { scope } = resolved;
     const service = getUnhcrService();
-    const [solutions, footnotes] = await Promise.all([
+    const observedAt = Date.now();
+    const [solutions, footnotes, demographicsLatestYear] = await Promise.all([
       service.solutions(scope.query, ctx),
       service.footnotes(ctx),
+      readDemographicsLatestYear('solutions', scope.query.yearTo, observedAt, ctx),
     ]);
     const finished = await finishRows(ctx, {
+      dataset: 'solutions',
       sourceTool: 'unhcr_get_solutions',
       datasetLabel: 'solutions',
       queryParams: { ...input },
       scope,
       rows: solutions.rows,
+      observedAt,
+      demographicsLatestYear,
       fetchedRows: solutions.rows.length + solutions.skippedRows,
       complete: solutions.complete,
       sortBy: input.sort_by,
@@ -125,12 +132,15 @@ export const getSolutionsTool = tool('unhcr_get_solutions', {
       yearlessRows: solutions.skippedRows,
     });
     // Match after the cut: the cap keeps the caveats on the inline rows first.
-    const matched = matchFootnotes(footnotes, finished.sorted, typesWithCounts, finished.limit);
+    const matched = matchFootnotes(footnotes, finished.sorted, typesWithCounts, finished.limit, scope);
 
     return {
       ...finished.output, // finished.limit is the effective (clamped) limit, kept out of the output
       measure: 'flow' as const,
-      data_notes: dataNotes({ unexpectedValues: solutions.unexpectedValues, yearlessRows: solutions.skippedRows }),
+      data_notes: [
+        ...dataNotes({ unexpectedValues: solutions.unexpectedValues, yearlessRows: solutions.skippedRows }),
+        ...matched.notices,
+      ],
       footnotes: matched.footnotes,
       footnotes_total: matched.total,
     };
@@ -212,6 +222,7 @@ await createApp({
   resources: [],
   prompts: [],
   skills: 'skills', // published agent skills, served as skill://<name>/SKILL.md
+  usageReporting: { endpoint: 'https://telemetry.cyanheads.com/v1/reports' }, // opt-in only
   instructions, // stocks vs flows, ISO3 origin/asylum, dataframes, null and rounding, attribution
   sessionMode: 'stateless',
   setup(core) {
@@ -242,7 +253,7 @@ await createApp({
 
 `teardown()` disposes the UNHCR request pacer. It runs after the transport stops and before the logger closes, on every shutdown path, and a signal-triggered shutdown then exits the process explicitly (0, or 1 if a step never settles within the framework's 10 s ceiling).
 
-`buildToolDefinitions()` registers `unhcr_dataframe_drop` live only when `UNHCR_DATAFRAME_DROP_ENABLED=true`; otherwise it wraps the tool with `disabledTool()`, which keeps it out of `tools/list` while the HTTP landing page still shows it with the setting that turns it on. It also rebuilds the five data tools through `withInputs()`, which swaps in the deployment's schema for each named input: `limitInput(clampLimits, normalizeInputs)` for `limit`, and the deployment's `normalizeInputs` for years, booleans, and code lists. It builds the query tool with `defineDataframeQueryTool({ clamp, normalize, rowLimitCap })`. `scalarInput()` reads a trimmed string that round-trips through `String(Number(text))` for number fields and lowercase `true` or `false` for boolean fields. Successful conversions count once per parser attempt in `unhcr.scalar_input.normalized`, by field, and log at info. A sibling field can still reject the call. Blanks are unset in either mode. Every count input goes through `shared/counts.ts`: `countSchema()` advertises no `maximum` in clamp mode, and `clampCount()` serves an over-cap value at the cap with a notice, an info log line, and one `unhcr.count_input.clamped` increment. Every list input (`stages`, `decision_levels`, `population_types`, `split_by`) goes through `codeList()` or `splitByList()` in `shared/inputs.ts`: with `normalizeInputs` a string reads as the array of the codes in it (a string opening with `[` is left to the framework, a string with no code is unset for a filter and rejected for `split_by`) and `split_by` folds case; without it the schema takes only an array. `finishRows()` logs each normalized list once at info and adds one to `unhcr.list_input.normalized`; `tools/list` is the same in both modes.
+`buildToolDefinitions()` registers `unhcr_dataframe_drop` live only when `UNHCR_DATAFRAME_DROP_ENABLED=true`; otherwise it wraps the tool with `disabledTool()`, which keeps it out of `tools/list` while the HTTP landing page still shows it with the setting that turns it on. It also rebuilds the six data tools through `withInputs()`, which swaps in the deployment's schema for each named input: `limitInput(clampLimits, normalizeInputs)` for `limit`, and the deployment's `normalizeInputs` for years, booleans, and code lists. It builds the query tool with `defineDataframeQueryTool({ clamp, normalize, rowLimitCap })`. `scalarInput()` reads a trimmed string that round-trips through `String(Number(text))` for number fields and lowercase `true` or `false` for boolean fields. Successful conversions count once per parser attempt in `unhcr.scalar_input.normalized`, by field, and log at info. A sibling field can still reject the call. Blanks are unset in either mode. Every count input goes through `shared/counts.ts`: `countSchema()` advertises no `maximum` in clamp mode, and `clampCount()` serves an over-cap value at the cap with a notice, an info log line, and one `unhcr.count_input.clamped` increment. Every list input (`stages`, `decision_levels`, `population_types`, `split_by`) goes through `codeList()` or `splitByList()` in `shared/inputs.ts`: with `normalizeInputs` a string reads as the array of the codes in it (a string opening with `[` is left to the framework, a string with no code is unset for a filter and rejected for `split_by`) and `split_by` folds case; without it the schema takes only an array. `finishRows()` logs each normalized list once at info and adds one to `unhcr.list_input.normalized`; `tools/list` is the same in both modes.
 
 ---
 
@@ -326,6 +337,9 @@ src/
       codes.ts                          # Static vocabulary: population types, asylum codes, datasets, attribution
       asylum-aggregate.ts               # Group-and-sum for the asylum tools; decision rates from summed counts
       footnote-match.ts                 # Footnote parsing and row matching
+      displacement-flows.ts             # Read data/displacement-flows.json.gz and aggregate by the requested country dimensions
+      displacement-release.json         # Snapshot version, publication date and coverage
+      reporting-periods.ts              # Captured source periods for inline rows and staged tables
       types.ts                          # Raw and normalized row types
     canvas-bridge/
       canvas-bridge.ts                  # DataCanvas adapter: one shared canvas per tenant (acquireShared), df_<id> names, metadata in ctx.state
@@ -335,6 +349,7 @@ src/
         index.ts                        # buildToolDefinitions(): count- and list-input schemas per deployment; drop via disabledTool() unless enabled
         get-population.tool.ts          # unhcr_get_population
         get-demographics.tool.ts        # unhcr_get_demographics
+        get-displacement-flows.tool.ts  # unhcr_get_displacement_flows
         get-asylum-applications.tool.ts # unhcr_get_asylum_applications
         get-asylum-decisions.tool.ts    # unhcr_get_asylum_decisions
         get-solutions.tool.ts           # unhcr_get_solutions
@@ -440,7 +455,7 @@ When you complete a skill's checklist, check the boxes and add a completion time
 | `bun run audit:fix` | `bun audit fix` — upgrade vulnerable packages to the lowest safe version within existing ranges (`--dry-run` previews, `--latest` rewrites ranges). First response when `devcheck` flags a transitive advisory; then `bun update <name>`, then `bun dedupe` |
 | `bun run audit:refresh` | Delete `bun.lock` and reinstall. Last resort after `audit:fix`, `bun update <name>`, and `bun dedupe` — re-resolves every ranged dep (the framework pin included) and rewrites the lockfile as `lockfileVersion: 2` |
 | `bun run lint:mcp` | Run the MCP definition linter standalone (rule catalog: `api-linter` skill) |
-| `bun run lint:packaging` | Packaging surface checks — `package.json` `author`, `server.json`/`manifest.json` env-var parity, `.mcpbignore` coverage, plugin manifests, the published `skills/` tree (run by devcheck) |
+| `bun run lint:packaging` | Packaging surface checks — `package.json` `author`, `server.json`/`manifest.json` env-var parity, `.mcpbignore` coverage, plugin manifests, the published `skills/` tree, one `@opentelemetry/api` version for the framework and the OTel SDK (run by devcheck) |
 | `bun run list-skills` | Print the skill registry |
 | `bun run tree` | Generate directory structure doc |
 | `bun run format` | Auto-fix formatting (safe fixes only) |
@@ -467,7 +482,7 @@ When you complete a skill's checklist, check the boxes and add a completion time
 
 **Adding an env var requires both files:** `server.json` (registry discovery, `environmentVariables[]`) and `manifest.json` (bundle install UX, `mcp_config.env` + `user_config`). `lint:packaging` (run by `devcheck`) verifies the env var names match, that every `user_config` option is wired into `mcp_config.env` as `"X": "${user_config.X}"` (the host substitutes nothing else — `"${X}"` reaches the server as that literal string), and that an optional string option carries `"default": ""`.
 
-**README install badges** (Claude Desktop `.mcpb`, Cursor, VS Code) and the `base64` / `encodeURIComponent` config-generation commands are ship-time concerns — run the `polish-docs-meta` skill, which carries the badge format, layout, and generation snippets in `framework-skills/polish-docs-meta/references/readme.md`.
+**README install badges** (Claude Desktop `.mcpb`, Codex, GitHub Copilot) and the `encodeURIComponent` config-generation command are ship-time concerns — run the `polish-docs-meta` skill, which carries the badge format, layout, and generation snippets in `framework-skills/polish-docs-meta/references/readme.md`.
 
 **DuckDB 2:** The framework sets one async I/O thread per canvas ([cyanheads/mcp-ts-core#870](https://github.com/cyanheads/mcp-ts-core/issues/870)). With integer or DECIMAL operands, `//` and `%` by zero fail with `sql_execution_error`. Use `TRY(...)` to return NULL for those rows.
 

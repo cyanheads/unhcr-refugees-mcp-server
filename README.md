@@ -1,13 +1,13 @@
 <div align="center">
   <h1>@cyanheads/unhcr-refugees-mcp-server</h1>
   <p><b>Query UNHCR refugee, IDP, and stateless populations, asylum decisions, returns, and resettlement via MCP. STDIO or Streamable HTTP.</b>
-  <div>8 Tools (+1 opt-in)</div>
+  <div>9 Tools (+1 opt-in)</div>
   </p>
 </div>
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/Version-0.5.1-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/unhcr-refugees-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.5.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/unhcr-refugees-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/unhcr-refugees-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
+[![Version](https://img.shields.io/badge/Version-0.5.1-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/unhcr-refugees-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.6.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/unhcr-refugees-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/unhcr-refugees-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.5.0-blueviolet.svg?style=flat-square)](https://bun.sh/)
 
 </div>
 
@@ -29,7 +29,7 @@
 
 ## Overview
 
-Refugee and displacement statistics from the [UNHCR Refugee Data Finder](https://api.unhcr.org/docs/refugee-statistics.html): refugee, asylum-seeker, IDP, and stateless populations since 1951, asylum applications and decisions since 2000, and returns and resettlement since 1959. Pull published figures by country of origin and asylum, and run SQL over large results. No API key required.
+[UNHCR Refugee Data Finder](https://api.unhcr.org/docs/refugee-statistics.html) statistics cover refugee, asylum-seeker, IDP and stateless populations since 1951, asylum applications and decisions since 2000, and returns and resettlement since 1959. For people newly forced to flee across borders, the server also ships [UNHCR’s displacement flows](https://www.unhcr.org/refugee-statistics/insights/explainers/forcibly-displaced-flow-data.html) from 1962. Query by origin and asylum country or run SQL over large results. No API key required.
 
 ### Tools
 
@@ -37,7 +37,8 @@ Refugee and displacement statistics from the [UNHCR Refugee Data Finder](https:/
 |:---|:---|
 | `unhcr_list_reference` | Decode countries (ISO3, ISO2, and UNHCR codes, names, regions), regional bureaus, dataset coverage years, population types, and asylum codes |
 | `unhcr_get_population` | Year-end displacement stocks by origin and/or asylum country from 1951, with UNRWA and IDMC series alongside and an optional current-year nowcast |
-| `unhcr_get_demographics` | Year-end stocks by population type, sex, and age band from 2001, with the share UNHCR could disaggregate |
+| `unhcr_get_displacement_flows` | People newly forced to flee across borders by origin, asylum country and year, from 1962 |
+| `unhcr_get_demographics` | Population by type, sex and age band from 2001, with separate coverage shares for sex and age |
 | `unhcr_get_asylum_applications` | Asylum applications lodged per year from 2000, split by application stage by default |
 | `unhcr_get_asylum_decisions` | Asylum decisions per year from 2000 by outcome, with the Refugee Recognition Rate and Total Protection Rate |
 | `unhcr_get_solutions` | Refugee returns, resettlement, naturalisation, and IDP returns per year from 1959 |
@@ -45,14 +46,14 @@ Refugee and displacement statistics from the [UNHCR Refugee Data Finder](https:/
 | `unhcr_dataframe_query` | Run one read-only SQL `SELECT` across staged dataframes, optionally saving the result as a new one |
 | `unhcr_dataframe_drop` | Drop a staged dataframe before its TTL — opt-in, absent from `tools/list` by default |
 
-`unhcr_dataframe_drop` is registered only when `UNHCR_DATAFRAME_DROP_ENABLED=true`; the other eight tools are always advertised.
+The nine tools above `unhcr_dataframe_drop` are always advertised. Set `UNHCR_DATAFRAME_DROP_ENABLED=true` to enable early removal.
 
 ### Dataframe workflow
 
 1. A `unhcr_get_*` call whose full result exceeds `limit`, or that sets `stage: true`, stages every row as a `df_XXXXX_XXXXX` table and returns its handle in `dataset` (`nowcast_dataset` for `unhcr_get_population`'s nowcast).
 2. `unhcr_dataframe_describe` lists the staged tables with their columns, source call, and expiry. Listing is off over HTTP with `MCP_AUTH_MODE=none`, so there describe each table by the name in `dataset` or `nowcast_dataset`.
-3. `unhcr_dataframe_query` runs one read-only DuckDB `SELECT` across them; `register_as` saves the result as a new table for the next query.
-4. Tables expire after `UNHCR_DATASET_TTL_SECONDS` (24 hours by default). With `UNHCR_DATAFRAME_DROP_ENABLED=true`, `unhcr_dataframe_drop` removes one sooner. Once a tenant's staged rows pass 1,000,000, the oldest tables are evicted first, and the call that pushed the total over names them in `evicted`.
+3. `unhcr_dataframe_query` runs one read-only DuckDB `SELECT` across them. `register_as` saves the result as a new table for the next query. If column names still collide after suffixing or a column is named `__proto__`, the query returns `invalid_sql`. Give the columns distinct `AS` aliases.
+4. Tables expire after `UNHCR_DATASET_TTL_SECONDS` (24 hours by default). With `UNHCR_DATAFRAME_DROP_ENABLED=true`, `unhcr_dataframe_drop` removes one sooner. Once a tenant's staged rows pass 1,000,000, the oldest tables are evicted first, and the call that pushed the total over names them in `evicted`. A full unauthenticated HTTP pool can reclaim an idle workspace before expiry. If a table is missing, repeat the call that staged it.
 
 Dataframes run on DuckDB's native binding, which the npm and Docker installs carry. The Claude Desktop `.mcpb` bundle ships without it, so there the data tools answer inline only. Set `CANVAS_PROVIDER_TYPE=none` to turn dataframes off anywhere.
 
@@ -62,11 +63,13 @@ Dataframes run on DuckDB's native binding, which the npm and Docker installs car
 
 ## Capability reference
 
-The five `unhcr_get_*` tools share one contract:
+The six `unhcr_get_*` tools share the following conventions.
 
-- **Scope:** `origin` and `asylum` take ISO3 codes, ISO2 codes, exact UNHCR country names, or common English aliases (`Afghanistan`, `Iran`, `Syria`, `Turkey`, `UK`, `Sri Lanka`), case-insensitive, as a string or a list, up to 250 distinct entries each, enough to list every country. ISO2 codes and exact names are rewritten to ISO3 and echoed in `applied_scope.normalized` and the notice; UNHCR's own codes are rejected with the exact ISO3 in the hint, and partial or ambiguous names are rejected with a route to `unhcr_list_reference`. Each listed country returns its own rows, and an omitted dimension is summed into one row unless `expand` (`origin`, `asylum`, or `both`) lists every country. `year_from` / `year_to` default to the dataset's span and are clamped to it.
+- **Scope.** `origin` and `asylum` each accept up to 250 distinct entries. Use ISO3, ISO2, exact country names or aliases. Use an array for names with commas, such as `["Korea, Rep.", "Egypt, Arab Rep."]`. `applied_scope.normalized` and the notice show the ISO3 rewrites. `Congo` means the Republic of the Congo (`COG`). Use `COD` for the Democratic Republic of the Congo. UNHCR-only codes get an ISO3 hint. Look up partial or ambiguous names with `unhcr_list_reference`. Each listed country gets separate rows. Omitted dimensions are summed unless `expand` lists them (`origin`, `asylum` or `both`). `year_from` and `year_to` default to the dataset’s span and are clamped to it.
+- **Lists.** `Turkey, Syria, and Iraq` selects three countries. `Bosnia & Herzegovina` is one name. In a code list, `SYR AND AFG` includes Andorra. Ambiguous phrases such as `Sudan et Chad` and `Syria to` fail with `unknown_country_code`. Use separate `origin` and `asylum` fields for a route. For codes that look like connecting words, use capitals or separate array entries.
 - **Rows:** the full result is sorted by `sort_by` (default `year`, newest first), then cut to `limit` (default 25, cap 2,000). When `limit` cuts a year-sorted result spanning multiple years (or an incomplete fetch), the notice names the years shown and the span. A larger `limit` is served at 2,000 with a notice naming the requested and effective values, even for an empty or small result; with `UNHCR_CLAMP_LIMITS=false` it is rejected instead. Where dataframes are on, the full set of a larger result is staged, and `stage: true` stages a result that fits too.
-- **Output:** `total_rows`, `complete` (false when `UNHCR_MAX_ROWS` stopped the fetch), `measure` (`stock` or `flow`), `applied_scope`, `latest_year`, `dataset` when staged, `data_notes`, `footnotes` (UNHCR's matching caveats, up to 20) with `footnotes_total`, and `attribution`.
+- **Output.** Each result includes `total_rows`, `complete`, `measure` (`stock` or `flow`), `applied_scope`, `latest_year`, `reporting_periods`, `data_notes`, `attribution` and, when staged, `dataset`. `complete` is false if `UNHCR_MAX_ROWS` stopped the upstream fetch.
+- **Country caveats.** The five API datasets return up to 20 `footnotes`. `footnotes_total` counts matches before that cap. A caveat naming a country in a summed dimension cannot match that total. Check `data_notes` even when the count is zero, then expand the indicated dimension to see applicable caveats.
 - **Errors:** `unknown_country_code`, `invalid_year_window`, `year_out_of_coverage`, `conflicting_scope`, `too_many_country_codes`, and the retryable `upstream_busy`, which carries `retryAfter`.
 
 ---
@@ -74,9 +77,9 @@ The five `unhcr_get_*` tools share one contract:
 ### `unhcr_list_reference` <sub>tool</sub>
 
 - `topic`: `countries`, `regions`, `coverage`, `population_types`, or `asylum_codes`. With `countries`, `name_contains` keeps countries whose names contain every word given, or whose ISO3, ISO2, or UNHCR code equals one; there is no fuzzy matching
-- Some common English names UNHCR does not use (`turkey`, `ivory coast`, `south korea`, `uk`, `burma`) return just their country when given alone, with a notice naming UNHCR's name and the ISO3 (`Read "turkey" as Türkiye (ISO3 TUR), UNHCR's name for the country.`). A period between two single characters joins (`U.K.` reads `uk`); any other period is a space. Initials that match nothing as one word match letter by letter (`F.R. Germany`)
+- Some common English names UNHCR does not use (`U.S.`, `turkey`, `ivory coast`, `south korea`, `uk`, `burma`) return just their country when given alone, with a notice naming UNHCR's name and the ISO3 (`Read "turkey" as Türkiye (ISO3 TUR), UNHCR's name for the country.`). A period between two single characters joins (`U.K.` reads `uk`); any other period is a space. Initials that match nothing as one word match letter by letter (`F.R. Germany`)
 - `coverage` gives each dataset's `first_year`, `latest_year`, and `measure`, plus the month of the current `nowcast`
-- Countries, regions, and coverage come from the live API and are cached for 24 hours; population types and asylum codes are static, and asylum codes UNHCR's methodology does not define carry `documented: false`
+- The server caches countries, regions and API coverage for 24 hours. Displacement flow coverage comes from the bundled snapshot. Population types and asylum codes are static. Codes without a definition in UNHCR’s methodology carry `documented: false`.
 
 ---
 
@@ -88,10 +91,20 @@ The five `unhcr_get_*` tools share one contract:
 
 ---
 
+### `unhcr_get_displacement_flows` <sub>tool</sub>
+
+For “How many people fled Sudan for Chad in 2023?”, use `{"origin":"SDN","asylum":"TCD","year_from":2023,"year_to":2023}`. UNHCR recorded 490,964 refugee arrivals and 471 asylum-seekers, giving `newly_displaced: 491435`. Subtracting the two year-end stocks would give 519,477.
+
+- `newly_displaced` sums the reported `refugees`, `asylum_seekers`, `refugee_like` and `oip` counts. A missing component stays null.
+- The [UNHCR refugees package](https://cran.r-project.org/package=refugees) supplies a fixed snapshot. Check the release and `reporting_periods` in the result before comparing years. The API’s latest year can differ.
+- Use `unhcr_get_asylum_applications` for procedure stages and units. The flow series includes additional UNHCR registrations from 2021, and U.S. estimates of people per case vary by year.
+
+---
+
 ### `unhcr_get_demographics` <sub>tool</sub>
 
 - `population_types` filters to `REF`, `ASY`, `OIP`, `IDP`, `STA`, `OOC`, `HST`, `RET`, or `RDP`, as a list or as a string of codes (`"REF"`, `"ref, idp"`); `sort_by` takes `year` or `total`
-- Each row is one population type: `total`, fourteen sex × age bands (`female_0_4` … `female_60_plus`, `female_unknown_age`, `female_total`, and the `male_*` twins), `disaggregated`, and `sex_disaggregated_share` (0–1). Bands are null where UNHCR has no breakdown
+- Each row reports `total`, fourteen sex and age fields (`female_0_4` through `female_60_plus`, `female_unknown_age`, `female_total`, and the `male_*` equivalents), `disaggregated` for sex, `sex_disaggregated_share` and `age_disaggregated_share`. The shares measure coverage of the total. When everyone of one sex has unknown age, its five age bands are null and its unknown-age count stays visible. A recorded zero in a breakdown stays zero.
 - Totals come from a separate collection and need not match `unhcr_get_population`; matching `footnotes` come back as there
 
 ---
@@ -130,6 +143,7 @@ The five `unhcr_get_*` tools share one contract:
 ### `unhcr_dataframe_query` <sub>tool</sub>
 
 - `sql` is one DuckDB `SELECT` of at most 20,000 characters; joins, aggregates, window functions, and CTEs work. Writes, DDL, `PRAGMA`, `ATTACH`, file references, external-data functions, engine introspection (`current_setting`, `current_schema`, `current_schemas`, `in_search_path`), dynamic table lookup (`query_table`), and system catalogs are rejected with a typed reason; an alias, CTE, or other name spelled like a metadata view (`pg_class`, `duckdb_tables`) is rejected too. `query()` accepts only a single SQL string literal, checked by the same gate
+- `json_serialize_plan` and `json_execute_serialized_sql` are unavailable. For `histogram` and `histogram_values`, pass the staged table name directly. Computed names and quoted three-part names are rejected.
 - `row_limit` caps the rows the query materializes, and `row_count_capped` flags a capped result. It defaults to 1,000, or to the canvas row cap (`CANVAS_DEFAULT_ROW_LIMIT`, 10,000 by default) when that is lower, and a larger value returns the canvas row cap with a notice naming requested and effective values. `register_as` saves the whole result under a new `df_XXXXX_XXXXX` name with a fresh TTL. It counts toward the 1,000,000-row staging budget, and a result that alone exceeds it fails `register_as_too_large`
 - `preview` sets the rows returned inline: default 25, at most 1,500 or `row_limit`, whichever is lower, with the same notice above the cap. `preview: 0` returns the columns and counts with no rows. With `UNHCR_CLAMP_LIMITS=false`, a `row_limit` above the canvas row cap or a `preview` above 1,500 fails validation instead
 - `SUM` and `COUNT` values come back as strings (BIGINT). `attribution` credits the third-party series of every table the SQL reads
@@ -159,7 +173,7 @@ UNHCR-specific:
 Agent-friendly output:
 
 - Provenance on every data result: `applied_scope` echoes the codes, year window, and ISO2/country-name rewrites actually sent, alongside `latest_year`, `measure`, `complete`, and `attribution`
-- `reporting_periods` names the publication window by series and row year, including mid-year coverage and separately dated UNRWA and IDMC figures. `data_notes` say how to read each result (stock or flow, rounding, what null means), and matching UNHCR `footnotes` arrive with `rows_matched`
+- `reporting_periods` names the publication window by series and row year, including mid-year coverage and separately dated UNRWA and IDMC figures. `data_notes` say how to read each result (stock or flow, rounding, what null means), and on the five API datasets matching UNHCR `footnotes` arrive with `rows_matched`
 - Typed failures with recovery hints: `unknown_country_code` suggests the ISO3 for a UNHCR code (`GFR is UNHCR's code for Germany; pass DEU.`), `year_out_of_coverage` names the dataset's span, `upstream_busy` carries `retryAfter`
 - Nothing trimmed silently: year and limit clamps, empty-result hints, truncation, and where the full set was staged all arrive as a notice in the response
 
@@ -215,14 +229,21 @@ UNHCR's API is keyless, so no key or account is needed, and every variable under
 | `LOGS_DIR` | Directory for log files (Node.js only). | `<app-root>/logs` |
 | `STORAGE_PROVIDER_TYPE` | Storage backend: `in-memory`, `filesystem`, `supabase`, `cloudflare-kv/r2/d1`. | `in-memory` |
 | `OTEL_ENABLED` | Enable [OpenTelemetry](https://github.com/cyanheads/mcp-ts-core/tree/main/docs/telemetry). | `false` |
+| `MCP_USAGE_REPORTING` | Opt in to a daily summary of tool-call counts, failure types and latency. Respects `DO_NOT_TRACK`. See [Usage reports](#usage-reports). | unset (off) |
 
 See [`.env.example`](./.env.example) for the full list of optional overrides.
+
+### Usage reports
+
+Usage reports are **off by default**. To opt in, set `MCP_USAGE_REPORTING=true`. Setting `DO_NOT_TRACK=1` keeps reports off even if you opt in.
+
+When enabled, the server sends tool-call counts, failure types, latency, server and runtime versions, OS and CPU architecture to `https://telemetry.cyanheads.com/v1/reports` daily and at shutdown. A keyed hash of a random ID identifies the installation. Reports never include argument values, results, error messages, environment values or hostnames. Set `MCP_USAGE_REPORTING_ENDPOINT` to use your own receiver. See the [full report format](https://github.com/cyanheads/mcp-ts-core/blob/main/framework-skills/api-telemetry/SKILL.md#usage-reports).
 
 ## Running the server
 
 ### Local development
 
-Requires [Bun v1.4.4](https://bun.sh/) or higher (or Node.js v24+).
+Requires [Bun v1.5.0](https://bun.sh/) or higher (or Node.js v24+).
 
 - **Clone and install:**
 
@@ -268,6 +289,7 @@ The image defaults to HTTP transport, stateless session mode, and logs to `/var/
 | `src/mcp-server/tools/definitions` | Tool definitions (`*.tool.ts`) and the registration list that gates `unhcr_dataframe_drop`. |
 | `src/mcp-server/tools/shared` | Scope inputs, output schemas, result shaping, and markdown rendering shared by the data tools. |
 | `src/services/unhcr` | UNHCR API client — request builder, paced fetch, response cache, reference data, normalization, asylum aggregation, footnote matching. |
+| `data/displacement-flows.json.gz` | Packaged flow records. Regenerate with `scripts/generate-displacement-flows.py`. |
 | `src/services/canvas-bridge` | Adapter to the framework DataCanvas — dataframe naming, provenance, expiry, and the read-only SQL gate. |
 | `skills/` | The published agent skill, served over MCP and shipped in every package. |
 | `tests/` | Unit tests mirroring the `src/` and `scripts/` structure, plus the opt-in live suite in `tests/live/`. |
@@ -295,3 +317,5 @@ bun run test
 This project is licensed under the Apache 2.0 License. See the [LICENSE](./LICENSE) file for details.
 
 The data belongs to UNHCR and is published under CC BY 4.0 and UNHCR's [Terms of Use for Datasets](https://www.unhcr.org/what-we-do/data-and-publications/data-and-statistics/terms-use-datasets). This project is independent of UNHCR and not endorsed by it.
+
+The bundled flow snapshot adapts `data/flows.rda` from [refugees](https://cran.r-project.org/package=refugees), © UNHCR, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The generator converts the data to compressed JSON and maps the source’s unknown and stateless codes to `UNK` and `XXA`.
