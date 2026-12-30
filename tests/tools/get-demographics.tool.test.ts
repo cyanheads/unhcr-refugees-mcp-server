@@ -144,6 +144,7 @@ describe('success, both surfaces', () => {
       male_total: 455379,
       disaggregated: true,
       sex_disaggregated_share: 0.9991,
+      age_disaggregated_share: 0.9989,
     });
     expect(rows[3]).toMatchObject({
       female_unknown_age: 0,
@@ -161,10 +162,10 @@ describe('success, both surfaces', () => {
     for (const expected of [
       '**Scope:** origin listed SYR · asylum listed DEU · years 2001–2025',
       '**Measure:** stock · **Latest year:** 2025 · **Rows:** 4 shown of 4 total · **Complete:** yes',
-      '| 2024 | Syrian Arab Rep. [SYR · UNHCR SYR] | Germany [DEU · UNHCR GFR] | REF Refugees | 725,102 | yes | 99.91% | 22,781 | 52,613 | 35,793 | 146,543 | 11,326 | 25 | 269,081 | 24,484 | 56,340 | 46,846 | 313,633 | 13,979 | 97 | 455,379 |',
+      '| 2024 | Syrian Arab Rep. [SYR · UNHCR SYR] | Germany [DEU · UNHCR GFR] | REF Refugees | 725,102 | yes | 99.91% | 99.89% | 22,781 | 52,613 | 35,793 | 146,543 | 11,326 | 25 | 269,081 | 24,484 | 56,340 | 46,846 | 313,633 | 13,979 | 97 | 455,379 |',
       '### Footnotes (1 of 1)',
       '> Since 2022, the total figure of refugees from Ukraine in Germany',
-      '- **2025** · any origin, asylum DEU · types REF · 1 rows matched',
+      '- **2025** · any origin, asylum DEU · types REF · 1 row matched',
       'Source: UNHCR Refugee Population Statistics Database (CC BY 4.0)',
     ]) {
       expect(text).toContain(expected);
@@ -213,6 +214,31 @@ describe('success, both surfaces', () => {
 });
 
 describe('breakdowns', () => {
+  it('keeps published zero bands for a zero female total and a male breakdown', async () => {
+    const [row] = (await call({ ...syr2025, asylum: 'UKR', population_types: ['ASY'] })).rows;
+    expect(row).toMatchObject({ disaggregated: true, sex_disaggregated_share: 1 });
+    expect(bandsOf(row!)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 9]);
+    expect(row?.age_disaggregated_share).toBe(1);
+  });
+
+  it('keeps a missing unknown-age count unknown even when both sex totals are zero', async () => {
+    const { m_other: _missing, ...row } = demographicsRow(
+      2025,
+      'SYR',
+      'JPN',
+      'ASY',
+      100,
+      NO_BREAKDOWN,
+    );
+    upstream({ demographics: [...DEMOGRAPHICS_ROWS, row] });
+    const result = await call({ ...syr2025, asylum: 'JPN', population_types: ['ASY'] });
+    expect(result.rows[0]).toMatchObject({
+      age_disaggregated_share: null,
+      sex_disaggregated_share: 0,
+    });
+    expect(bandsOf(result.rows[0]!)).toEqual(BAND_FIELDS.map(() => null));
+  });
+
   it('asks UNHCR for one row per type with ptype_show=true, on the data request only', async () => {
     await call(syr2025);
     const [data, ...more] = dataRequests();
@@ -240,29 +266,129 @@ describe('breakdowns', () => {
     for (const row of rows.filter((candidate) => !candidate.disaggregated)) {
       expect(bandsOf(row), String(row.population_type)).toEqual(BAND_FIELDS.map(() => null));
       expect(row.sex_disaggregated_share).toBe(0);
+      expect(row.age_disaggregated_share).toBe(0);
       expect(row.total).toBeGreaterThan(0);
     }
     expect(rows.find((row) => row.population_type === 'HST')?.total).toBe(16504958);
     expect(textOf(result.content)).toContain(
-      `| 2025 | Syrian Arab Rep. [SYR · UNHCR SYR] | all (summed) | HST Host community | 16,504,958 | no | 0.00% | ${BAND_FIELDS.map(() => '—').join(' | ')} |`,
+      `| 2025 | Syrian Arab Rep. [SYR · UNHCR SYR] | all (summed) | HST Host community | 16,504,958 | no | 0.00% | 0.00% | ${BAND_FIELDS.map(() => '—').join(' | ')} |`,
     );
   });
 
-  it('keeps a published zero as zero inside a row that has a breakdown', async () => {
+  it('nulls the age bands when all 7,501 Syrians in this UK row have unknown age', async () => {
     const [asylumSeekers] = (
       await call({ origin: 'SYR', asylum: 'GBR', year_from: 2025, population_types: ['ASY'] })
     ).rows;
     expect(asylumSeekers).toMatchObject({
       disaggregated: true,
       sex_disaggregated_share: 1,
-      female_0_4: 0,
-      female_18_59: 0,
+      age_disaggregated_share: 0,
+      female_0_4: null,
+      female_18_59: null,
       female_unknown_age: 1132,
-      male_60_plus: 0,
+      male_60_plus: null,
       male_unknown_age: 6369,
       male_total: 6369,
     });
   });
+
+  it('keeps the eight boys with known age in the Haiti–Brazil refugee row on both surfaces and in SQL', async () => {
+    upstream({
+      demographics: [
+        ...DEMOGRAPHICS_ROWS.filter((row) => row.coo_iso === '-'),
+        {
+          ...demographicsRow(2024, null, null, 'REF', 93748, {
+            f: ['0', '0', '0', '0', '0', 51551, 51551],
+            m: ['0', 8, '0', '0', '0', 42189, 42197],
+          }),
+          coo_iso: 'HTI',
+          coo: 'HAI',
+          coo_name: 'Haiti',
+          coo_id: 81,
+          coa_iso: 'BRA',
+          coa: 'BRA',
+          coa_name: 'Brazil',
+          coa_id: 27,
+        },
+      ],
+    });
+    const input: Input = {
+      expand: 'both',
+      year_from: 2024,
+      year_to: 2024,
+      population_types: ['REF'],
+    };
+    const result = await runToolContract(getDemographicsTool, input);
+    const [row] = structuredOf(result).rows as Row[];
+    expect(row).toMatchObject({ age_disaggregated_share: 0.0001, sex_disaggregated_share: 1 });
+    expect(bandsOf(row!)).toEqual([
+      null,
+      null,
+      null,
+      null,
+      null,
+      51551,
+      51551,
+      0,
+      8,
+      0,
+      0,
+      0,
+      42189,
+      42197,
+    ]);
+    expect(textOf(result.content)).toContain(
+      '| 93,748 | yes | 100.00% | 0.01% | — | — | — | — | — | 51,551 | 51,551 | 0 | 8 |',
+    );
+    const ctx = context();
+    const { dataset } = await call({ ...input, stage: true }, ctx);
+    const { result: staged } = await getCanvasBridge()!.query(
+      ctx,
+      `SELECT female_0_4, male_0_4, male_5_11, age_disaggregated_share, typeof(age_disaggregated_share) AS age_type FROM ${dataset?.name}`,
+      { rowLimit: 10 },
+    );
+    expect(staged.rows).toEqual([
+      {
+        female_0_4: null,
+        male_0_4: 0,
+        male_5_11: 8,
+        age_disaggregated_share: 0.0001,
+        age_type: 'DOUBLE',
+      },
+    ]);
+  });
+
+  it.each([
+    [{ f_total: '-' }, null],
+    [{ m_total: '-' }, null],
+    [{ total: '-' }, null],
+    [{ total: 6 }, null],
+    [{ m_other: '-' }, 1],
+    [{ m_other: 10 }, 1],
+    [{ f_other: 1 }, 1],
+    [{ m_other: -1 }, 1],
+    [{ m_other: 9 }, 1],
+  ] as const)(
+    'preserves counts but leaves age coverage unknown for inconsistent or sparse counts %j',
+    async (change, sexShare) => {
+      const recorded = demographicsRow(2025, 'SYR', 'JPN', 'ASY', 9, {
+        f: NO_BREAKDOWN.f,
+        m: [0, 0, 0, 9, 0, 0, 9],
+      });
+      upstream({ demographics: [...DEMOGRAPHICS_ROWS, { ...recorded, ...change }] });
+      const result = await runToolContract(getDemographicsTool, {
+        ...syr2025,
+        asylum: 'JPN',
+        population_types: ['ASY'],
+      });
+      expect(structuredOf(result).rows).toMatchObject([
+        { male_18_59: 9, age_disaggregated_share: null, sex_disaggregated_share: sexShare },
+      ]);
+      expect(textOf(result.content)).toContain(
+        `| ${sexShare === null ? '—' : '100.00%'} | — | 0 |`,
+      );
+    },
+  );
 
   it('rounds the disaggregation share to four decimal places', async () => {
     const result = await call(syr2025);
@@ -287,7 +413,12 @@ describe('breakdowns', () => {
     const [row] = (
       await call({ origin: 'SYR', asylum: 'JPN', year_from: 2025, population_types: ['ASY'] })
     ).rows;
-    expect(row).toMatchObject({ total: 0, disaggregated: false, sex_disaggregated_share: null });
+    expect(row).toMatchObject({
+      total: 0,
+      disaggregated: false,
+      sex_disaggregated_share: null,
+      age_disaggregated_share: null,
+    });
     expect(bandsOf(row!)).toEqual(BAND_FIELDS.map(() => 0));
   });
 
@@ -303,6 +434,7 @@ describe('breakdowns', () => {
       female_60_plus: null,
       female_18_59: 558194,
       female_total: 1135265,
+      age_disaggregated_share: 1,
       disaggregated: true,
     });
     const added = result.data_notes.filter((note) => !baseline.data_notes.includes(note));
@@ -312,6 +444,13 @@ describe('breakdowns', () => {
 });
 
 describe('paging and the row cap', () => {
+  it('propagates caller cancellation instead of reporting partial coverage', async () => {
+    const result = await runToolContract(getDemographicsTool, syr2025, {
+      context: { signal: AbortSignal.abort() },
+    });
+    expect(errorOf(result).code).toBe(JsonRpcErrorCode.RequestCancelled);
+  });
+
   const syrPairs: Input = { origin: 'SYR', expand: 'asylum', limit: 500 };
 
   it('walks every page with ptype_show=true and keeps each type row', async () => {
@@ -422,6 +561,8 @@ describe('population_types and footnotes', () => {
     const refugees = await call({ ...syr2025, population_types: ['REF'] });
     expect(returnsCaveat(refugees)).toBeUndefined();
     expect(refugees.footnotes_total).toBe(0);
+    expect(refugees.data_notes).toContainEqual(expect.stringContaining('summed over asylum'));
+    expect(textOf(getDemographicsTool.format!(refugees))).toContain('expand to "asylum"');
 
     const returns = await call({ ...syr2025, population_types: ['RET'] });
     expect(returnsCaveat(returns)).toMatchObject({ rows_matched: 1 });

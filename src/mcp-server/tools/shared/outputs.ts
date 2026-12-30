@@ -7,7 +7,10 @@
  */
 
 import { z } from '@cyanheads/mcp-ts-core';
-import { DEFAULT_STAGED_ROW_BUDGET } from '@/services/canvas-bridge/canvas-bridge.js';
+import {
+  DEFAULT_STAGED_ROW_BUDGET,
+  rowCountLabel,
+} from '@/services/canvas-bridge/canvas-bridge.js';
 import { type ASYLUM_CODES, asylumCodeLabel } from '@/services/unhcr/codes.js';
 import type { MatchedFootnote } from '@/services/unhcr/footnote-match.js';
 import type { RowIdentity } from '@/services/unhcr/types.js';
@@ -57,7 +60,7 @@ const dimensionScopeSchema = (dimension: string) =>
         .describe(
           'summed: every country added into one row; listed: one row per code in codes; each: one row per country (expand).',
         ),
-      codes: z.array(z.string()).describe('ISO3 codes sent upstream; empty unless mode is listed.'),
+      codes: z.array(z.string()).describe('ISO3 codes selected, empty unless mode is listed.'),
     })
     .describe(`How the ${dimension} dimension was queried.`);
 
@@ -65,8 +68,8 @@ export const appliedScopeSchema = z
   .object({
     origin: dimensionScopeSchema('origin'),
     asylum: dimensionScopeSchema('asylum'),
-    year_from: z.number().int().describe('First year sent upstream, after filling and clamping.'),
-    year_to: z.number().int().describe('Last year sent upstream, after filling and clamping.'),
+    year_from: z.number().int().describe('First year selected after filling and clamping.'),
+    year_to: z.number().int().describe('Last year selected after filling and clamping.'),
     normalized: z
       .array(
         z
@@ -78,7 +81,7 @@ export const appliedScopeSchema = z
       )
       .describe('ISO 3166 alpha-2 codes and exact country names rewritten to ISO3.'),
   })
-  .describe('The scope actually sent upstream, including clamped years and code rewrites.');
+  .describe('The applied scope, including clamped years and code rewrites.');
 
 export type AppliedScope = z.infer<typeof appliedScopeSchema>;
 
@@ -152,7 +155,7 @@ export const reportingPeriodsSchema = z
   );
 
 /** Output fields every data tool returns, keyed for spreading into `z.object`. */
-export const sharedResultFields = {
+export const commonResultFields = {
   total_rows: z
     .number()
     .int()
@@ -178,12 +181,22 @@ export const sharedResultFields = {
     .array(z.string())
     .describe('How to read the counts: stock or flow, rounding, the meaning of null, caveats.'),
   attribution: attributionSchema,
+};
+
+/** The five API datasets also carry UNHCR footnotes. */
+export const sharedResultFields = {
+  ...commonResultFields,
   footnotes: z
     .array(footnoteSchema)
     .describe(
       'UNHCR caveats matching rows of the full result, at most 20. Caveats on inline rows come before those only on rows past the cut; within each group, country-specific first, then in the order of the first row each matches.',
     ),
-  footnotes_total: z.number().int().describe('Caveats matching the full result, before the cap.'),
+  footnotes_total: z
+    .number()
+    .int()
+    .describe(
+      'Caveats matching the full result before the cap. Excludes caveats naming countries on summed dimensions.',
+    ),
 };
 
 /** Success-path context shared by the data tools, populated through `ctx.enrich`. */
@@ -268,7 +281,7 @@ export function renderResultHeader(result: {
   ];
   if (result.dataset) {
     lines.push(
-      `**Dataset:** ${result.dataset.name} (${result.dataset.row_count} rows, expires ${result.dataset.expires_at})`,
+      `**Dataset:** ${result.dataset.name} (${rowCountLabel(result.dataset.row_count)}, expires ${result.dataset.expires_at})`,
     );
     if (result.dataset.evicted) lines.push(renderEvicted(result.dataset.evicted));
   }
@@ -283,7 +296,10 @@ export function renderResultHeader(result: {
 
 /** Render matched footnotes, each caveat blockquoted since it is upstream free text. */
 export function renderFootnotes(footnotes: readonly MatchedFootnote[], total: number): string[] {
-  if (footnotes.length === 0) return [`**Footnotes:** none match (${total} total)`];
+  if (footnotes.length === 0)
+    return [
+      `**Footnotes:** none match (${total} total). Totals exclude caveats naming countries on summed dimensions.`,
+    ];
   const lines = [`### Footnotes (${footnotes.length} of ${total})`];
   for (const note of footnotes) {
     const where = [
@@ -291,7 +307,7 @@ export function renderFootnotes(footnotes: readonly MatchedFootnote[], total: nu
       note.asylum_iso3 ? `asylum ${inline(note.asylum_iso3)}` : 'any asylum',
     ].join(', ');
     lines.push(
-      `- **${inline(note.years)}** · ${where} · types ${inline(note.population_types.join(', '))} · ${note.rows_matched} rows matched`,
+      `- **${inline(note.years)}** · ${where} · types ${inline(note.population_types.join(', '))} · ${rowCountLabel(note.rows_matched)} matched`,
       '',
       blockquote(note.text),
       '',

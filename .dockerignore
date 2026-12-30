@@ -1,13 +1,13 @@
 # =============================================================================
 # OPERATING SYSTEM FILES
 # =============================================================================
-.DS_Store
-.DS_Store?
-._*
+**/.DS_Store
+**/.DS_Store?
+**/._*
 .Spotlight-V100
 .Trashes
-ehthumbs.db
-Thumbs.db
+**/ehthumbs.db
+**/Thumbs.db
 
 # =============================================================================
 # VERSION CONTROL
@@ -44,8 +44,10 @@ yarn-error.log*
 # =============================================================================
 # TYPESCRIPT & JAVASCRIPT
 # =============================================================================
-*.tsbuildinfo
-.tsbuildinfo.*
+# At any depth: tsc skips every file a copied build info lists as already
+# emitted, and dist/ is excluded, so the image would lack them.
+**/*.tsbuildinfo
+**/.tsbuildinfo.*
 .tscache/
 *.js.map
 *.mjs.map
@@ -134,6 +136,7 @@ out/
 *.7z
 *.dmg
 *.gz
+!data/displacement-flows.json.gz
 *.iso
 *.rar
 *.tar
@@ -153,6 +156,7 @@ logs/
 # TESTING & COVERAGE
 # =============================================================================
 coverage/
+.vitest/
 .nyc_output/
 
 # =============================================================================
@@ -191,7 +195,6 @@ docs/api/
 # =============================================================================
 # APPLICATION SPECIFIC
 # =============================================================================
-repomix-output*
 duckdata/
 .claude
 .agents

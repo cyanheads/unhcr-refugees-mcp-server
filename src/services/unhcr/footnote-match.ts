@@ -11,7 +11,7 @@
  */
 
 import { FOLDED_TYPES, POPULATION_TYPES } from './codes.js';
-import type { RawRow } from './types.js';
+import type { DatasetQuery, RawRow } from './types.js';
 
 /** A parsed footnote. */
 export interface Footnote {
@@ -187,19 +187,27 @@ function indexRows<R extends FootnoteRowKey>(
  * before those matching only rows past the cut; within each group,
  * country-specific before naming no country, then by the first row matched,
  * then UNHCR's order. `total` and each `rows_matched` count the full result.
+ * Only the query tells us whether a missing country is summed or unknown.
+ * Project away summed dimensions to detect possible caveats without counting them.
  */
 export function matchFootnotes<R extends FootnoteRowKey>(
   footnotes: readonly Footnote[],
   rows: readonly R[],
   typesOf: (row: R) => readonly string[],
   inline: number,
-): { footnotes: MatchedFootnote[]; total: number } {
-  if (rows.length === 0) return { footnotes: [], total: 0 };
+  scope: Pick<DatasetQuery, 'origin' | 'asylum'>,
+): { footnotes: MatchedFootnote[]; total: number; notices: string[] } {
+  if (rows.length === 0) return { footnotes: [], total: 0, notices: [] };
   const index = indexRows(rows, typesOf);
   const ranked: { entry: MatchedFootnote; first: number; general: boolean }[] = [];
+  const omitted = new Set<'origin' | 'asylum'>();
 
-  for (const note of footnotes) {
-    const years = index.get(coverageKey(note.originIso3, note.asylumIso3));
+  notes: for (const note of footnotes) {
+    const hideOrigin = scope.origin.mode === 'summed' && note.originIso3 !== null;
+    const hideAsylum = scope.asylum.mode === 'summed' && note.asylumIso3 !== null;
+    const years = index.get(
+      coverageKey(hideOrigin ? null : note.originIso3, hideAsylum ? null : note.asylumIso3),
+    );
     if (!years) continue;
     const noteTypes = new Set(note.populationTypes);
     let matched = 0;
@@ -208,6 +216,11 @@ export function matchFootnotes<R extends FootnoteRowKey>(
       if (!note.ranges.some(([from, to]) => year >= from && year <= to)) continue;
       for (const { position, types } of entries) {
         if (!types.some((type) => noteTypes.has(type))) continue;
+        if (hideOrigin || hideAsylum) {
+          if (hideOrigin) omitted.add('origin');
+          if (hideAsylum) omitted.add('asylum');
+          continue notes;
+        }
         matched++;
         first = Math.min(first, position);
       }
@@ -227,6 +240,19 @@ export function matchFootnotes<R extends FootnoteRowKey>(
     });
   }
 
+  const notices: string[] = [];
+  if (omitted.size > 0) {
+    const dimensions =
+      omitted.size === 2 ? 'origin and asylum' : omitted.has('origin') ? 'origin' : 'asylum';
+    const expand =
+      omitted.size === 2 || scope.origin.mode === 'each' || scope.asylum.mode === 'each'
+        ? 'both'
+        : dimensions;
+    notices.push(
+      `UNHCR has country caveats for these years and population types. Rows summed over ${dimensions} cannot be matched to them. The named countries may be absent from these rows. Keep the filters and set expand to "${expand}" to check country rows.`,
+    );
+  }
+
   // Array#sort is stable, so ties keep UNHCR's order.
   ranked.sort(
     (a, b) =>
@@ -237,5 +263,6 @@ export function matchFootnotes<R extends FootnoteRowKey>(
   return {
     footnotes: ranked.slice(0, FOOTNOTE_CAP).map(({ entry }) => entry),
     total: ranked.length,
+    notices,
   };
 }

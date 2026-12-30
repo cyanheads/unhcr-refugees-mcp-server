@@ -183,9 +183,12 @@ export function referencedDataframes(sql: string): string[] {
   return [...handles];
 }
 
+/** Keep row counts ungrouped in both staging notices and result headings. */
+export const rowCountLabel = (rows: number): string => `${rows} ${rows === 1 ? 'row' : 'rows'}`;
+
 /** The pointer every response carrying a `dataset` handle includes. */
 export function dataframeGuidance(dataset: StagedDataset): string {
-  return `Full set staged as ${dataset.name} (${dataset.row_count} rows). Use unhcr_dataframe_describe to inspect its columns, then unhcr_dataframe_query to analyze it with SQL.`;
+  return `Full set staged as ${dataset.name} (${rowCountLabel(dataset.row_count)}). Use unhcr_dataframe_describe to inspect its columns, then unhcr_dataframe_query to analyze it with SQL.`;
 }
 
 /** An error's message, for the server-only log. */
@@ -356,6 +359,18 @@ export class CanvasBridge {
       });
     } catch (error) {
       throw this.rewrapQueryError(error, ctx);
+    }
+
+    /** A generated suffix can collide with an explicit alias. Check final row keys even for empty results. */
+    if (
+      new Set(result.columns).size !== result.columns.length ||
+      result.columns.includes('__proto__')
+    ) {
+      if (result.tableName) await this.dropTable(ctx, instance, result.tableName);
+      throw validationError('The query columns cannot be represented as distinct row keys.', {
+        reason: 'invalid_sql',
+        recovery: { hint: 'Give the columns distinct AS aliases and avoid the name __proto__.' },
+      });
     }
 
     const providers = [...new Set(referenced.flatMap((meta) => meta.providers))].sort();

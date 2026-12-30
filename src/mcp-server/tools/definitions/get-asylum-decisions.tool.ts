@@ -286,19 +286,28 @@ export const getAsylumDecisionsTool = tool('unhcr_get_asylum_decisions', {
       emptyNotice,
       yearlessRows: fetched.skippedRows,
     });
-    const matched = matchFootnotes(footnotes, finished.sorted, asylumRowTypes, finished.limit);
+    const matched = matchFootnotes(
+      footnotes,
+      finished.sorted,
+      asylumRowTypes,
+      finished.limit,
+      scope,
+    );
 
     return {
       ...finished.output,
       measure: 'flow' as const,
-      data_notes: dataNotes({
-        droppedNotes: aggregated.rows.length > 0 ? aggregated.dropped.notes : [],
-        multiLevel: aggregated.rows.some((row) => row.decision_levels.length > 1),
-        skippedRows: aggregated.skippedRows,
-        staged: finished.output.dataset !== undefined,
-        unexpectedValues: fetched.unexpectedValues,
-        yearlessRows: fetched.skippedRows,
-      }),
+      data_notes: [
+        ...dataNotes({
+          droppedNotes: aggregated.rows.length > 0 ? aggregated.dropped.notes : [],
+          multiLevel: aggregated.rows.some((row) => row.decision_levels.length > 1),
+          skippedRows: aggregated.skippedRows,
+          staged: finished.output.dataset !== undefined,
+          unexpectedValues: fetched.unexpectedValues,
+          yearlessRows: fetched.skippedRows,
+        }),
+        ...matched.notices,
+      ],
       footnotes: matched.footnotes,
       footnotes_total: matched.total,
     };

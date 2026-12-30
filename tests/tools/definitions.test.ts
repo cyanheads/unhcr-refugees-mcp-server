@@ -23,6 +23,7 @@ import { dataframeQueryTool } from '@/mcp-server/tools/definitions/dataframe-que
 import { getAsylumApplicationsTool } from '@/mcp-server/tools/definitions/get-asylum-applications.tool.js';
 import { getAsylumDecisionsTool } from '@/mcp-server/tools/definitions/get-asylum-decisions.tool.js';
 import { getDemographicsTool } from '@/mcp-server/tools/definitions/get-demographics.tool.js';
+import { getDisplacementFlowsTool } from '@/mcp-server/tools/definitions/get-displacement-flows.tool.js';
 import { getPopulationTool } from '@/mcp-server/tools/definitions/get-population.tool.js';
 import { getSolutionsTool } from '@/mcp-server/tools/definitions/get-solutions.tool.js';
 import { buildToolDefinitions } from '@/mcp-server/tools/definitions/index.js';
@@ -131,6 +132,7 @@ describe('count inputs', () => {
     'unhcr_get_asylum_applications',
     'unhcr_get_asylum_decisions',
     'unhcr_get_solutions',
+    'unhcr_get_displacement_flows',
   ];
 
   it('advertises integers with no maximum by default, at the default canvas row cap', () => {
@@ -205,6 +207,7 @@ describe('count inputs', () => {
         getAsylumApplicationsTool,
         getAsylumDecisionsTool,
         getSolutionsTool,
+        getDisplacementFlowsTool,
       ]) {
         const rebuilt = registered.find((tool) => tool.name === original.name);
         const { input: rebuiltInput, ...rebuiltRest } = rebuilt!;
@@ -239,6 +242,7 @@ describe('list inputs', () => {
     }).find(({ name }) => name === toolName);
     const probe = tool(toolName, {
       description: 'Echoes one parsed list input.',
+      annotations: { ...definition!.annotations },
       input: definition!.input as z.ZodObject<z.ZodRawShape>,
       output: z.object({
         parsed: z.array(z.string()).nullable().describe('The parsed list, null when unset.'),
@@ -409,6 +413,17 @@ describe('list inputs', () => {
     );
   });
 
+  it('keeps strict spelling on a later decisions dimension', async () => {
+    const value = ['authority', ' Decision_Level '];
+    expect(await read(DECISIONS, 'split_by', value, true)).toEqual(['authority', 'decision_level']);
+    expect(await read(DECISIONS, 'split_by', value, false)).toEqual(
+      rejected(
+        DECISIONS,
+        'split_by.1: Invalid option: expected one of "authority"|"decision_level"',
+      ),
+    );
+  });
+
   it('gives a blank or "[]" decisions split no dimension, its default', async () => {
     for (const value of ['', '[]', []]) {
       expect(await read(DECISIONS, 'split_by', value, true)).toEqual([]);
@@ -530,6 +545,7 @@ describe('Wave 1 declared surface', () => {
     expect(listReferenceTool.annotations).toEqual(openWorldRead);
     expect(getPopulationTool.annotations).toEqual(openWorldRead);
     expect(getSolutionsTool.annotations).toEqual(openWorldRead);
+    expect(getDisplacementFlowsTool.annotations).toEqual(openWorldRead);
     expect(dataframeDescribeTool.annotations).toEqual(closedWorldRead);
     expect(dataframeQueryTool.annotations).toEqual(closedWorldRead);
     // destructiveHint stays at its default (true): dropping discards staged rows.
@@ -600,6 +616,7 @@ describe('error log severity', () => {
       unhcr_get_asylum_applications: SCOPE_MISTAKES,
       unhcr_get_asylum_decisions: SCOPE_MISTAKES,
       unhcr_get_solutions: SCOPE_MISTAKES,
+      unhcr_get_displacement_flows: SCOPE_MISTAKES,
       unhcr_dataframe_describe: { canvas_unavailable: 'warning', listing_unavailable: 'notice' },
       unhcr_dataframe_query: {
         canvas_scratch_unavailable: 'warning',

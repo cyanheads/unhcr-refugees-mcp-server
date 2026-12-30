@@ -100,25 +100,50 @@ export const COUNTRY_ALIASES: ReadonlyMap<string, string> = new Map([
 ]);
 
 /**
- * Unambiguous everyday short English names for countries UNHCR stores only
- * under a UN-formal or parenthetical spelling (e.g. `Iran (Islamic Rep. of)`,
- * `Syrian Arab Rep.`, `Russian Federation`). Used for exact-name resolution in
- * `origin`/`asylum` filters and kept separate from {@link COUNTRY_ALIASES} so
- * `unhcr_list_reference` (`name_contains`) keeps its no-notice token matching.
+ * Short names, initials, World Bank and displacement flow spellings for exact country filters.
+ * These are separate from {@link COUNTRY_ALIASES} so partial reference searches
+ * such as "us" or "Korea" still match all of UNHCR's relevant names.
  */
 export const SHORT_COUNTRY_NAMES: ReadonlyMap<string, string> = new Map([
+  ['bahamas the', 'BHS'],
   ['bolivia', 'BOL'],
+  ['bonaire sint eustatius and saba', 'BES'],
+  ['bosnia', 'BIH'],
+  ['brunei', 'BRN'],
+  ['congo dem rep', 'COD'],
+  ['congo rep', 'COG'],
+  ['congo republic of', 'COG'],
+  ['democratic republic of congo', 'COD'],
+  ['egypt arab rep', 'EGY'],
+  ['gambia the', 'GMB'],
+  ['great britain', 'GBR'],
   ['hong kong', 'HKG'],
+  ['hong kong sar china', 'HKG'],
   ['iran', 'IRN'],
+  ['iran islamic rep', 'IRN'],
+  ['iran islamic republic of', 'IRN'],
+  ['korea dem people s rep', 'PRK'],
+  ['korea rep', 'KOR'],
+  ['la reunion', 'REU'],
   ['macao', 'MAC'],
+  ['macao sar china', 'MAC'],
+  ['macedonia', 'MKD'],
   ['micronesia', 'FSM'],
+  ['micronesia fed sts', 'FSM'],
   ['moldova', 'MDA'],
   ['netherlands', 'NLD'],
-  ['the netherlands', 'NLD'],
   ['palestine', 'PSE'],
+  ['puerto rico us', 'PRI'],
   ['russia', 'RUS'],
+  ['somalia fed rep', 'SOM'],
+  ['st martin french part', 'MAF'],
   ['syria', 'SYR'],
   ['tanzania', 'TZA'],
+  ['unknown other', 'UNK'],
+  ['us', 'USA'],
+  ['usa', 'USA'],
   ['venezuela', 'VEN'],
+  ['venezuela rb', 'VEN'],
   ['vietnam', 'VNM'],
+  ['yemen rep', 'YEM'],
 ]);

@@ -329,6 +329,18 @@ describe('topic countries', () => {
 describe('common English country names', () => {
   beforeEach(() => serveCountries([...COUNTRY_ROWS, ...EXTRA_COUNTRY_ROWS]));
 
+  it.each(['U.S.', 'u.s', 'Ｕ．Ｓ．'])(
+    'distinguishes %s from a substring search',
+    async (query) => {
+      const result = await lookup(query);
+      expect(result).toMatchObject({ iso3: ['USA'], totalCount: 1 });
+      expect(result.text).toContain('| USA | US | USA | United States of America |');
+      expect(result.notice).toContain('Read "U.S." as United States of America');
+      expect(result.text).toContain(`> ${result.notice}`);
+      expect((await lookup('us')).iso3).toEqual(expect.arrayContaining(['AUS', 'USA']));
+    },
+  );
+
   it.each([
     ['ukr', ['UKR']],
     ['ukraine', ['UKR']],
@@ -453,6 +465,7 @@ describe('common English country names', () => {
     disposeUnhcrService();
     ({ fake } = initFakeUpstream());
     serveCountries(COUNTRY_ROWS.filter((row) => row.iso !== 'TUR' && row.iso !== 'GBR'));
+    expect(await lookup('U.S.')).toMatchObject({ iso3: [], totalCount: 0 });
     expect(await lookup('turkey')).toMatchObject({
       iso3: [],
       totalCount: 0,
@@ -575,7 +588,7 @@ describe('other topics', () => {
   );
 });
 
-describe('topic coverage, all eight datasets', () => {
+describe('topic coverage, all nine datasets', () => {
   it('lists every dataset in DATASETS order, each routed to a registered tool, with its span from the data', async () => {
     const result = await runToolContract(listReferenceTool, { topic: 'coverage' });
     const coverage = structuredOf(result).coverage as {
@@ -601,6 +614,7 @@ describe('topic coverage, all eight datasets', () => {
       ['asylum_applications', 'unhcr_get_asylum_applications', 'flow', 2000, 2025],
       ['asylum_decisions', 'unhcr_get_asylum_decisions', 'flow', 2000, 2025],
       ['solutions', 'unhcr_get_solutions', 'flow', 1959, 2025],
+      ['displacement_flows', 'unhcr_get_displacement_flows', 'flow', 1962, 2026],
       ['unrwa', 'unhcr_get_population', 'stock', 1952, 2025],
       ['idmc', 'unhcr_get_population', 'stock', 1990, 2025],
       ['footnotes', 'unhcr_get_population', null, 2015, 2025],
@@ -620,6 +634,7 @@ describe('topic coverage, all eight datasets', () => {
       '| demographics | unhcr_get_demographics | stock | 2001 | 2025 |',
       '| asylum_applications | unhcr_get_asylum_applications | flow | 2000 | 2025 |',
       '| asylum_decisions | unhcr_get_asylum_decisions | flow | 2000 | 2025 |',
+      '| displacement_flows | unhcr_get_displacement_flows | flow | 1962 | 2026 | 2026 · UNHCR displacement flows (refugees 2026.6.1, published 2026-11-23): January through June.',
     ]) {
       expect(text).toContain(expected);
     }

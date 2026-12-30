@@ -99,6 +99,8 @@ describe('success, both surfaces', () => {
       returned_idps: 513896,
     });
     const notes = structured.data_notes as string[];
+    expect(notes).toContainEqual(expect.stringContaining('summed over asylum'));
+    expect(textOf(result.content)).toContain('expand to "asylum"');
     expect(notes[0]).toBe(
       'Counts are flows: events during the reporting period. Check footnotes for country-specific dates.',
     );

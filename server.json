@@ -71,6 +71,13 @@
           "default": "true"
         },
         {
+          "name": "MCP_USAGE_REPORTING",
+          "description": "Send daily tool-call counts, failure types and latency to the server author. Off by default. Respects DO_NOT_TRACK. Excludes argument values, results and error messages.",
+          "format": "boolean",
+          "isRequired": false,
+          "default": "false"
+        },
+        {
           "name": "MCP_LOG_LEVEL",
           "description": "Sets the minimum log level for output (e.g., 'debug', 'info', 'warn').",
           "format": "string",
@@ -143,6 +150,13 @@
           "format": "boolean",
           "isRequired": false,
           "default": "true"
+        },
+        {
+          "name": "MCP_USAGE_REPORTING",
+          "description": "Send daily tool-call counts, failure types and latency to the server author. Off by default. Respects DO_NOT_TRACK. Excludes argument values, results and error messages.",
+          "format": "boolean",
+          "isRequired": false,
+          "default": "false"
         },
         {
           "name": "MCP_HTTP_HOST",

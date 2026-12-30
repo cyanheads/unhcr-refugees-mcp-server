@@ -23,6 +23,7 @@ import { defineDataframeQueryTool } from './dataframe-query.tool.js';
 import { applicationLists, getAsylumApplicationsTool } from './get-asylum-applications.tool.js';
 import { decisionLists, getAsylumDecisionsTool } from './get-asylum-decisions.tool.js';
 import { demographicLists, getDemographicsTool } from './get-demographics.tool.js';
+import { getDisplacementFlowsTool } from './get-displacement-flows.tool.js';
 import { getPopulationTool, includeNowcastInput } from './get-population.tool.js';
 import { getSolutionsTool } from './get-solutions.tool.js';
 import { listReferenceTool } from './list-reference.tool.js';
@@ -81,6 +82,7 @@ export function buildToolDefinitions(options: ToolDefinitionOptions) {
     withInputs(getAsylumApplicationsTool, { ...scalars, ...applicationLists(normalizeInputs) }),
     withInputs(getAsylumDecisionsTool, { ...scalars, ...decisionLists(normalizeInputs) }),
     withInputs(getSolutionsTool, scalars),
+    withInputs(getDisplacementFlowsTool, scalars),
     dataframeDescribeTool,
     defineDataframeQueryTool({ clamp: clampLimits, normalize: normalizeInputs, rowLimitCap }),
     options.dropEnabled

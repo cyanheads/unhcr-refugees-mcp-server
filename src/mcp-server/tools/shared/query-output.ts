@@ -4,6 +4,7 @@
  * @module mcp-server/tools/shared/query-output
  */
 
+import { rowCountLabel } from '@/services/canvas-bridge/canvas-bridge.js';
 import { fence, literalInline, table } from './markdown.js';
 import { type Attribution, renderAttribution, renderEvicted } from './outputs.js';
 
@@ -32,7 +33,7 @@ export function formatQueryOutput(result: QueryOutput): { type: 'text'; text: st
   if (result.evicted) lines.push(renderEvicted(result.evicted));
   const shown = result.rows.length < result.row_count ? `, showing ${result.rows.length}` : '';
   lines.push(
-    `**${result.row_count} rows**${result.row_count_capped ? ` — capped at row_limit${shown}; more rows matched` : shown}`,
+    `**${rowCountLabel(result.row_count)}**${result.row_count_capped ? ` — capped at row_limit${shown}; more rows matched` : shown}`,
     '',
   );
   lines.push(

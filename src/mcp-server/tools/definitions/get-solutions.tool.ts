@@ -173,15 +173,24 @@ export const getSolutionsTool = tool('unhcr_get_solutions', {
       notices: [],
       yearlessRows: solutions.skippedRows,
     });
-    const matched = matchFootnotes(footnotes, finished.sorted, typesWithCounts, finished.limit);
+    const matched = matchFootnotes(
+      footnotes,
+      finished.sorted,
+      typesWithCounts,
+      finished.limit,
+      scope,
+    );
 
     return {
       ...finished.output,
       measure: 'flow' as const,
-      data_notes: dataNotes({
-        unexpectedValues: solutions.unexpectedValues,
-        yearlessRows: solutions.skippedRows,
-      }),
+      data_notes: [
+        ...dataNotes({
+          unexpectedValues: solutions.unexpectedValues,
+          yearlessRows: solutions.skippedRows,
+        }),
+        ...matched.notices,
+      ],
       footnotes: matched.footnotes,
       footnotes_total: matched.total,
     };

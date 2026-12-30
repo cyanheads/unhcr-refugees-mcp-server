@@ -1,9 +1,8 @@
 /**
  * @fileoverview unhcr_get_demographics — year-end stocks (2001 to the latest
  * year) by population type, sex, and age band, by origin and/or asylum
- * country, with the share of each total UNHCR could break down by sex. Rows
- * UNHCR has no breakdown for publish "0" in every band; those bands are
- * reported as null, since the zero means "not broken down", not zero people.
+ * country, with separate coverage shares for sex and age. A sex breakdown
+ * does not guarantee any ages were recorded for either sex.
  * These totals come from a separate collection and need not match
  * unhcr_get_population.
  * @module mcp-server/tools/definitions/get-demographics
@@ -37,12 +36,16 @@ const SEXES = [
   { key: 'male', upstream: 'm', label: 'Males', short: 'M' },
 ] as const;
 
-const AGE_BANDS = [
+const KNOWN_AGES = [
   { key: '0_4', upstream: '0_4', label: 'aged 0–4', short: '0–4' },
   { key: '5_11', upstream: '5_11', label: 'aged 5–11', short: '5–11' },
   { key: '12_17', upstream: '12_17', label: 'aged 12–17', short: '12–17' },
   { key: '18_59', upstream: '18_59', label: 'aged 18–59', short: '18–59' },
   { key: '60_plus', upstream: '60', label: 'aged 60 or older', short: '60+' },
+] as const;
+
+const AGE_BANDS = [
+  ...KNOWN_AGES,
   { key: 'unknown_age', upstream: 'other', label: 'of unknown age', short: 'unknown age' },
   { key: 'total', upstream: 'total', label: 'of all ages (the sum of the bands)', short: 'total' },
 ] as const;
@@ -54,6 +57,8 @@ const BANDS = SEXES.flatMap((sex) =>
   AGE_BANDS.map((band) => ({
     field: `${sex.key}_${band.key}` as BandField,
     upstream: `${sex.upstream}_${band.upstream}` as DemographicsField,
+    sex: sex.upstream,
+    knownAge: band.key !== 'unknown_age' && band.key !== 'total',
     description: `${sex.label} ${band.label}.`,
     header: `${sex.short} ${band.short}`,
   })),
@@ -65,28 +70,57 @@ type DemographicsOutputRow = RowIdentity &
     disaggregated: boolean;
     population_type: string | null;
     sex_disaggregated_share: number | null;
+    age_disaggregated_share: number | null;
     total: number | null;
   };
 
-/**
- * Shape one upstream row. When the sex totals are 0 but the row total is not,
- * UNHCR has no breakdown for the row: every band becomes null and
- * `disaggregated` false. The share is rounded to 4 decimal places.
- */
+/** A missing band need not prevent subtraction, but a contradictory published count does. */
+function knownAgeCount(row: DemographicsRow, sex: 'f' | 'm'): number | null {
+  const total = row[`${sex}_total`];
+  const unknown = row[`${sex}_other`];
+  if (total === null || unknown === null || unknown < 0 || unknown > total) return null;
+  const known = total - unknown;
+  let sum = 0;
+  let complete = true;
+  for (const band of KNOWN_AGES) {
+    const count = row[`${sex}_${band.upstream}`];
+    if (count === null) complete = false;
+    else if (count < 0) return null;
+    else sum += count;
+  }
+  return sum > known || (complete && sum !== known) ? null : known;
+}
+
+/** Compute coverage from the published totals before hiding placeholder zeros. */
 function toOutputRow(row: DemographicsRow): DemographicsOutputRow {
-  const bySex = (row.f_total ?? 0) + (row.m_total ?? 0);
-  const disaggregated = bySex > 0;
-  const noBreakdown = !disaggregated && (row.total ?? 0) > 0;
+  const { f_total: female, m_total: male, total } = row;
+  const bySex = female !== null && male !== null && female >= 0 && male >= 0 ? female + male : null;
+  const known = { f: knownAgeCount(row, 'f'), m: knownAgeCount(row, 'm') };
+  const denominator =
+    total !== null && total > 0 && bySex !== null && bySex <= total ? total : null;
+  const noBreakdown =
+    denominator !== null &&
+    bySex === 0 &&
+    BANDS.every(({ upstream }) => row[upstream] === 0 || row[upstream] === null);
+  const share = (count: number | null) =>
+    denominator === null || count === null
+      ? null
+      : Math.round((count / denominator) * 10_000) / 10_000;
   const bands = Object.fromEntries(
-    BANDS.map((band) => [band.field, noBreakdown ? null : row[band.upstream]]),
+    BANDS.map((band) => {
+      const sexTotal = row[`${band.sex}_total`];
+      const noAges = band.knownAge && sexTotal !== null && sexTotal > 0 && known[band.sex] === 0;
+      return [band.field, noBreakdown || noAges ? null : row[band.upstream]];
+    }),
   ) as Record<BandField, number | null>;
   return {
     ...pickIdentity(row),
     population_type: row.population_type,
     total: row.total,
     ...bands,
-    disaggregated,
-    sex_disaggregated_share: row.total ? Math.round((bySex / row.total) * 10_000) / 10_000 : null,
+    disaggregated: (female !== null && female > 0) || (male !== null && male > 0),
+    sex_disaggregated_share: share(bySex),
+    age_disaggregated_share: share(known.f === null || known.m === null ? null : known.f + known.m),
   };
 }
 
@@ -106,30 +140,34 @@ const typeLabel = (code: string | null): string => {
 function dataNotes(counts: { unexpectedValues: number; yearlessRows: number }): string[] {
   return [
     'Counts are year-end stocks by population type: people in each situation on 31 December. Rows of type RET and RDP count returns during the year (flows).',
-    'Coverage is partial. sex_disaggregated_share is (female_total + male_total) ÷ total, the share of the row UNHCR could break down by sex; the *_unknown_age bands count people of known sex and unknown age. Where a row has no breakdown (disaggregated false), every band is null: UNHCR publishes 0 there, which means not broken down, not zero people.',
+    'sex_disaggregated_share divides the sum of the sex totals by total. age_disaggregated_share subtracts both unknown-age counts from that sum before dividing. A zero denominator or missing or inconsistent inputs give a null share.',
+    'When a positive sex total equals its unknown-age count and no age band contradicts it, the five age bands for that sex are null. A positive row with both sex totals zero and no other counts has nulls in all bands. Published zeros elsewhere are retained.',
     'Demographic totals come from a separate collection and can differ from unhcr_get_population for the same scope and year.',
     'Values below 5 are rounded to the nearest multiple of 5, so small counts are approximate.',
-    'null means UNHCR has no breakdown for the row, or marks the figure not applicable or not collected; it is never zero.',
     ...normalizationNotes(counts),
   ];
 }
 
-const bandSchema = (description: string) =>
+const percent = (share: number | null) => (share === null ? '—' : `${(share * 100).toFixed(2)}%`);
+
+const bandSchema = (band: (typeof BANDS)[number]) =>
   z
     .number()
     .nullable()
     .describe(
-      `${description} Null when UNHCR has no sex and age breakdown for the row, or marks it not applicable — never zero.`,
+      `${band.description} Null if unavailable, if the row has no sex breakdown${band.knownAge ? ', or if this sex has a positive total but no known ages' : ''}.`,
     );
 
-const bandShape = Object.fromEntries(
-  BANDS.map((band) => [band.field, bandSchema(band.description)]),
-) as Record<BandField, ReturnType<typeof bandSchema>>;
+const bandShape = Object.fromEntries(BANDS.map((band) => [band.field, bandSchema(band)])) as Record<
+  BandField,
+  ReturnType<typeof bandSchema>
+>;
 
 const STAGED_TYPES: Partial<Record<keyof DemographicsOutputRow & string, ColumnSchema['type']>> = {
   population_type: 'VARCHAR',
   disaggregated: 'BOOLEAN',
   sex_disaggregated_share: 'DOUBLE',
+  age_disaggregated_share: 'DOUBLE',
 };
 
 /** This tool's list input for one normalize mode. */
@@ -142,7 +180,7 @@ export const demographicLists = (normalize: boolean) => ({
 export const getDemographicsTool = tool('unhcr_get_demographics', {
   title: 'UNHCR demographics',
   description:
-    'Get UNHCR year-end stocks (2001 to the latest year) broken down by population type, sex, and age band (0–4, 5–11, 12–17, 18–59, 60+, unknown age), by country of origin and/or asylum. Coverage is partial: each row gives the share of its total that UNHCR could disaggregate by sex, and age bands are null where no breakdown exists. These totals come from a separate collection and need not match unhcr_get_population.',
+    'Get UNHCR year-end stocks (2001 to the latest year) broken down by population type, sex, and age band (0–4, 5–11, 12–17, 18–59, 60+, unknown age), by country of origin and/or asylum. Each row gives separate coverage shares for sex and age. Age bands are null for a sex with no ages recorded. These totals come from a separate collection and need not match unhcr_get_population.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
 
   input: z.object({
@@ -176,13 +214,19 @@ export const getDemographicsTool = tool('unhcr_get_demographics', {
             disaggregated: z
               .boolean()
               .describe(
-                'True when UNHCR has any sex breakdown for this row; false means every band is null.',
+                'True when either reported sex total is positive, even if all ages are unknown.',
               ),
             sex_disaggregated_share: z
               .number()
               .nullable()
               .describe(
-                'Fraction on a 0–1 scale, 4 decimal places: (female_total + male_total) ÷ total, the share of the row UNHCR could break down by sex. Null when total is 0.',
+                'Share with known sex, (female_total + male_total) ÷ total, rounded to 4 decimals. Null for zero total or missing or inconsistent totals.',
+              ),
+            age_disaggregated_share: z
+              .number()
+              .nullable()
+              .describe(
+                'Share with known age, (female_total + male_total − female_unknown_age − male_unknown_age) ÷ total, rounded to 4 decimals. Null for zero total or missing or inconsistent inputs.',
               ),
           })
           .describe('One year of one population type for one origin/asylum scope.'),
@@ -288,6 +332,7 @@ export const getDemographicsTool = tool('unhcr_get_demographics', {
         ...BANDS.map((band) => band.field),
         'disaggregated',
         'sex_disaggregated_share',
+        'age_disaggregated_share',
       ],
       columnTypes: STAGED_TYPES,
       providers: [],
@@ -303,15 +348,19 @@ export const getDemographicsTool = tool('unhcr_get_demographics', {
       finished.sorted,
       (row) => withFolded(row.population_type),
       finished.limit,
+      scope,
     );
 
     return {
       ...finished.output,
       measure: 'stock' as const,
-      data_notes: dataNotes({
-        unexpectedValues: fetched.unexpectedValues,
-        yearlessRows: fetched.skippedRows,
-      }),
+      data_notes: [
+        ...dataNotes({
+          unexpectedValues: fetched.unexpectedValues,
+          yearlessRows: fetched.skippedRows,
+        }),
+        ...matched.notices,
+      ],
       footnotes: matched.footnotes,
       footnotes_total: matched.total,
     };
@@ -330,6 +379,7 @@ export const getDemographicsTool = tool('unhcr_get_demographics', {
             'Total',
             'Disaggregated',
             'Share by sex',
+            'Share by age',
             ...BANDS.map((band) => band.header),
           ],
           result.rows.map((row) => [
@@ -338,14 +388,13 @@ export const getDemographicsTool = tool('unhcr_get_demographics', {
             typeLabel(row.population_type),
             count(row.total),
             row.disaggregated ? 'yes' : 'no',
-            row.sex_disaggregated_share === null
-              ? '—'
-              : `${(row.sex_disaggregated_share * 100).toFixed(2)}%`,
+            percent(row.sex_disaggregated_share),
+            percent(row.age_disaggregated_share),
             ...BANDS.map((band) => count(row[band.field])),
           ]),
         ),
         '',
-        '— marks null: no sex and age breakdown for the row, or not applicable or not collected.',
+        '— marks an unavailable count, breakdown or share.',
         '',
       );
     } else {

@@ -8,6 +8,7 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { rowCountLabel } from '@/services/canvas-bridge/canvas-bridge.js';
 import type { Provider } from '@/services/unhcr/codes.js';
 import { matchFootnotes, typesWithCounts } from '@/services/unhcr/footnote-match.js';
 import { POPULATION_FIRST_YEAR, pickIdentity } from '@/services/unhcr/normalize.js';
@@ -452,21 +453,30 @@ export const getPopulationTool = tool('unhcr_get_population', {
     });
     // UNHCR caveats describe UNHCR counts: a companion-only row has every UNHCR
     // count null, so it carries no type and matches none.
-    const matched = matchFootnotes(footnotes, finished.sorted, typesWithCounts, finished.limit);
+    const matched = matchFootnotes(
+      footnotes,
+      finished.sorted,
+      typesWithCounts,
+      finished.limit,
+      scope,
+    );
 
     return {
       ...finished.output,
       ...finished.nowcast,
       measure: 'stock' as const,
-      data_notes: dataNotes({
-        companionOnlyRows,
-        nowcast,
-        prePublicationNulls: population.prePublicationNulls,
-        providers,
-        unexpectedValues:
-          population.unexpectedValues + unrwa.unexpectedValues + idmc.unexpectedValues,
-        yearlessRows,
-      }),
+      data_notes: [
+        ...dataNotes({
+          companionOnlyRows,
+          nowcast,
+          prePublicationNulls: population.prePublicationNulls,
+          providers,
+          unexpectedValues:
+            population.unexpectedValues + unrwa.unexpectedValues + idmc.unexpectedValues,
+          yearlessRows,
+        }),
+        ...matched.notices,
+      ],
       footnotes: matched.footnotes,
       footnotes_total: matched.total,
     };
@@ -528,7 +538,7 @@ export const getPopulationTool = tool('unhcr_get_population', {
       const staged = result.nowcast_dataset;
       if (staged) {
         lines.push(
-          `**Nowcast dataset:** ${staged.name} (${staged.row_count} rows, expires ${staged.expires_at})`,
+          `**Nowcast dataset:** ${staged.name} (${rowCountLabel(staged.row_count)}, expires ${staged.expires_at})`,
         );
         if (staged.evicted) lines.push(renderEvicted(staged.evicted));
       }

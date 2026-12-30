@@ -12,9 +12,18 @@
  * @module services/unhcr/reporting-periods
  */
 
-import type { ProbedDataset } from './codes.js';
+import type { Dataset, ProbedDataset } from './codes.js';
+import release from './displacement-release.json' with { type: 'json' };
+
+/** Include the release in staged provenance so SQL projections retain it. */
+export const FLOW_SOURCE = `UNHCR displacement flows (refugees ${release.version}, published ${release.published})`;
 
 const PERIODS = {
+  'displacement-flows': {
+    series: FLOW_SOURCE,
+    annual: 'January through December.',
+    midYear: () => 'January through June.',
+  },
   population: {
     series: 'UNHCR population',
     annual: 'stocks at 31 December; returns from January through December.',
@@ -50,7 +59,7 @@ const PERIODS = {
     midYear: (year: number) => `end-${year - 1} stock carried forward.`,
   },
 } as const satisfies Record<
-  ProbedDataset,
+  Dataset,
   { series: string; annual: string; midYear?: (year: number) => string }
 >;
 
@@ -80,7 +89,7 @@ export function needsDemographicsCoverage(
  * share a release period. Country caveats can narrow the publication window.
  */
 export function reportingPeriods(
-  dataset: ProbedDataset,
+  dataset: Dataset,
   years: Iterable<number>,
   observedAt: number,
   demographicsLatestYear?: number,
@@ -90,7 +99,12 @@ export function reportingPeriods(
   const spans: { first: number; last: number; period: string }[] = [];
   for (const year of [...new Set(years)].sort((a, b) => a - b)) {
     let period: string;
-    if (dataset === 'demographics' || year <= cutoffYear) {
+    if (dataset === 'displacement-flows') {
+      period =
+        year === release.latestYear && release.endMonth === 6
+          ? PERIODS[dataset].midYear()
+          : PERIODS[dataset].annual;
+    } else if (dataset === 'demographics' || year <= cutoffYear) {
       period = series.annual;
     } else if (demographicsLatestYear !== undefined && year <= demographicsLatestYear) {
       period = series.annual;

@@ -12,7 +12,7 @@
 
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext, type MockContextLogger } from '@cyanheads/mcp-ts-core/testing';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { DatasetQuery } from '@/services/unhcr/types.js';
 import {
   buildUrl,
@@ -391,6 +391,27 @@ describe('upstream failures', () => {
     expect(error.code).toBe(JsonRpcErrorCode.NotFound);
     expect(JSON.stringify(error.data)).not.toContain('<html');
     expect(fake.urlsFor('population')).toHaveLength(1);
+  });
+
+  it('converts an HTTP-date on a 429 to whole seconds before reporting upstream_busy', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-01-01T00:00:00.250Z'));
+      const { fake, service } = setup();
+      fake.intercept({
+        endpoint: 'population',
+        respond: () =>
+          new Response('', {
+            status: 429,
+            headers: { 'retry-after': 'Thu, 01 Jan 2026 00:02:00 GMT' },
+          }),
+      });
+      const error = await rejectionOf(service.population(syrQuery, createMockContext()));
+      expect(error.data).toMatchObject({ reason: 'upstream_busy', retryAfter: 120 });
+      expect(fake.urlsFor('population')).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('rewraps an upstream 429 as upstream_busy carrying the Retry-After wait', async () => {
@@ -982,6 +1003,26 @@ describe('reference data', () => {
     await service.coverage('population', createMockContext());
     expect(fake.urlsFor('population')).toHaveLength(2);
   });
+
+  it.each([null, undefined, 0, -1, 1.5, '1', true])(
+    'does not cache a one-year span when a populated page declares maxPages %j',
+    async (maxPages) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      const { fake, service } = setup();
+      fake.intercept({
+        endpoint: 'population',
+        once: true,
+        respond: () => Response.json({ page: 1, maxPages, items: [{ year: 1951 }] }),
+      });
+      const pending = service.coverage('population', createMockContext());
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await pending).toEqual({ firstYear: 1951, latestYear: 2025 });
+      expect(fake.urlsFor('population')).toHaveLength(3);
+    },
+  );
 
   it('probes coverage with one request when the dataset fits one page', async () => {
     const { fake, service } = setup({

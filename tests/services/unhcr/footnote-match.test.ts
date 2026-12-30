@@ -22,7 +22,13 @@ import {
   typesWithCounts,
   withFolded,
 } from '@/services/unhcr/footnote-match.js';
+import type { DimensionMode } from '@/services/unhcr/types.js';
 import { FOOTNOTE_ROWS, MULTILINE_FOOTNOTE_TEXT, type RawRow } from '../../fixtures/unhcr.js';
+
+const scope = (origin: DimensionMode, asylum: DimensionMode) => ({
+  origin: { mode: origin, codes: [] },
+  asylum: { mode: asylum, codes: [] },
+});
 
 /** Parsed as the service parses them: notes with no text are dropped. */
 const footnotes = FOOTNOTE_ROWS.map(toFootnote).filter((entry) => entry.text !== '');
@@ -41,7 +47,7 @@ const typesOf = (typed: TypedRow) => typed.types;
 
 /** Match against rows in their sorted order, the first `inline` of them shown inline (all, unless a test cuts). */
 const match = (parsed: readonly Footnote[], rows: readonly TypedRow[], inline = rows.length) =>
-  matchFootnotes(parsed, rows, typesOf, inline);
+  matchFootnotes(parsed, rows, typesOf, inline, scope('each', 'each'));
 
 const note = (spec: Partial<RawRow>): RawRow => ({
   footnote: 'A caveat.',
@@ -206,7 +212,13 @@ describe('asylumRowTypes', () => {
       applied,
     });
     const rows = [asylumRow(76_765), asylumRow(0), asylumRow(null)];
-    const result = matchFootnotes(notes, rows, asylumRowTypes, rows.length);
+    const result = matchFootnotes(
+      notes,
+      rows,
+      asylumRowTypes,
+      rows.length,
+      scope('listed', 'listed'),
+    );
     expect(result.footnotes.map((m) => [m.text, m.rows_matched])).toEqual([
       ['ASY', 3],
       ['REF,ASY', 3],
@@ -216,6 +228,35 @@ describe('asylumRowTypes', () => {
 });
 
 describe('matchFootnotes', () => {
+  it.each([
+    ['listed', 'summed', 'SYR', null, 'asylum', 'asylum'],
+    ['each', 'summed', 'SYR', null, 'asylum', 'both'],
+    ['summed', 'each', null, 'TUR', 'origin', 'both'],
+    ['summed', 'listed', null, 'TUR', 'origin', 'origin'],
+    ['summed', 'summed', null, null, 'origin and asylum', 'both'],
+    ['each', 'summed', null, null, null, null],
+    ['summed', 'listed', null, null, null, null],
+    ['listed', 'summed', 'AFG', null, null, null],
+    ['summed', 'each', null, 'DEU', null, null],
+  ] as const)(
+    'checks named countries against %s and %s (%s, %s) even past the inline cut',
+    (origin, asylum, coo, coa, dimensions, expand) => {
+      const pair = toFootnote(note({ coo_iso: 'SYR', coa_iso: 'TUR' }));
+      const rows = [row(2022, coo, coa), row(2024, coo, coa, ['ASY']), row(2024, coo, coa)];
+      const query = scope(origin, asylum);
+      const result = matchFootnotes([pair], rows, typesOf, 1, query);
+      expect(result.total).toBe(0);
+      expect(result.footnotes).toEqual([]);
+      if (dimensions) {
+        expect(result.notices).toHaveLength(1);
+        expect(result.notices[0]).toContain(`summed over ${dimensions}`);
+        expect(result.notices[0]).toContain(`expand to "${expand}"`);
+        expect(result.notices[0]).not.toMatch(/\d|SYR|TUR/);
+      } else expect(result.notices).toEqual([]);
+      expect(matchFootnotes([pair], rows.slice(0, 2), typesOf, 1, query).notices).toEqual([]);
+      expect(matchFootnotes([pair], [], typesOf, 1, query).notices).toEqual([]);
+    },
+  );
   it('attaches an asylum-named note to rows in that asylum country, whatever the origin', () => {
     const rows = [row(2025, 'SYR', 'DEU'), row(2025, null, 'DEU'), row(2024, 'SYR', 'DEU')];
     const { footnotes: matched, total } = match(footnotes, rows);
@@ -310,6 +351,7 @@ describe('matchFootnotes', () => {
     const notes = [note({ coa_iso: 'DEU', population_type: 'REF,ASY,IDP,STA' })].map(toFootnote);
     expect(match(notes, [row(2024, 'SYR', 'DEU', [])])).toEqual({
       footnotes: [],
+      notices: [],
       total: 0,
     });
   });
@@ -485,6 +527,6 @@ describe('matchFootnotes', () => {
   });
 
   it('returns nothing for an empty result', () => {
-    expect(match(footnotes, [])).toEqual({ footnotes: [], total: 0 });
+    expect(match(footnotes, [])).toEqual({ footnotes: [], total: 0, notices: [] });
   });
 });

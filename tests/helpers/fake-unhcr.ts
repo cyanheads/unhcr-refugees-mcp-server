@@ -344,7 +344,13 @@ export const FOOTNOTE_FAULTS: readonly FootnoteFault[] = [
     requests: 1,
     code: JsonRpcErrorCode.Forbidden,
     message: 'UNHCR returned HTTP 403',
-    data: { status: 403, statusCode: 403 },
+    data: {
+      status: 403,
+      statusCode: 403,
+      recovery: {
+        hint: 'The upstream service refused this request, and repeating it is unlikely to help. A different request may still work; if every call is refused, the server operator needs to check the access this server has.',
+      },
+    },
   },
   {
     fault: 'no answer before the call’s deadline',

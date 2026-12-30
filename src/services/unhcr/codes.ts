@@ -241,12 +241,15 @@ export type ProbedDataset = Extract<
   | 'unrwa'
 >;
 
+/** Statistical sources include one packaged snapshot with no API endpoint. */
+export type Dataset = ProbedDataset | 'displacement-flows';
+
 /** A dataset listed by the `coverage` reference topic. */
 export interface DatasetInfo {
   /** Dataset key as it appears in `coverage[].dataset`. */
   dataset: string;
-  /** Endpoint whose rows give the span; footnote years come from the parsed footnotes. */
-  endpoint: ProbedDataset | 'footnotes';
+  /** Coverage source. Footnote years come from the parsed footnotes. */
+  endpoint: Dataset | 'footnotes';
   measure: Measure | null;
   note: string;
   /** The tool that returns the dataset's figures. */
@@ -291,6 +294,13 @@ export const DATASETS: readonly DatasetInfo[] = [
     note: 'Returns, resettlement arrivals, and naturalisations during the reporting period.',
   },
   {
+    dataset: 'displacement_flows',
+    endpoint: 'displacement-flows',
+    tool: 'unhcr_get_displacement_flows',
+    measure: 'flow',
+    note: 'New cross-border displacement by origin and asylum country from the packaged UNHCR refugees dataset.',
+  },
+  {
     dataset: 'unrwa',
     endpoint: 'unrwa',
     tool: 'unhcr_get_population',
@@ -309,7 +319,7 @@ export const DATASETS: readonly DatasetInfo[] = [
     endpoint: 'footnotes',
     tool: 'unhcr_get_population',
     measure: null,
-    note: 'UNHCR’s per-country data caveats, attached to the results of every unhcr_get_* tool.',
+    note: 'UNHCR’s country caveats for the API datasets. The displacement flow snapshot has separate methodology notes.',
   },
 ];
 

@@ -28,12 +28,14 @@ export interface CountryTable {
   byIso2: ReadonlyMap<string, Country>;
   byIso3: ReadonlyMap<string, Country>;
   /**
-   * Exact {@link normalizeName}d match over `name`, `nameLong`, `nameShort`,
+   * Exact {@link exactName} match over `name`, `nameLong`, `nameShort`,
    * and `nameFormal`. `null` marks a normalized name shared by two countries,
    * which is never resolved.
    */
   byName: ReadonlyMap<string, Country | null>;
   byUnhcrCode: ReadonlyMap<string, Country>;
+  /** Longest indexed phrase including an optional leading article. */
+  maxNameWords: number;
 }
 
 /** An ISO2 or exact country-name → ISO3 rewrite, echoed in `applied_scope.normalized`. */
@@ -47,6 +49,8 @@ export type CountryResolution =
   | { ok: true; iso3: string[]; normalized: CodeRewrite[] }
   | {
       ok: false;
+      /** Ambiguous words in whitespace lists, in their original spelling. */
+      connectors?: string[];
       /** Entries with no exact suggestion (partial names, ambiguous names, typos). */
       unresolved: string[];
       /** One sentence per entry the server can name an exact ISO3 for (UNHCR codes). */
@@ -99,24 +103,20 @@ function assertWithinCap(count: number, field: string): void {
   );
 }
 
-/** Count distinct entries case-insensitively. */
-function distinctCount(entries: readonly string[]): number {
-  const seen = new Set<string>();
-  for (const entry of entries) seen.add(entry.toUpperCase());
-  return seen.size;
-}
-
 /** Deduplicate entries case-insensitively while preserving the first occurrence's spelling. */
-function dedupeCaseInsensitive(entries: readonly string[]): string[] {
-  const seen = new Set<string>();
-  const unique: string[] = [];
+function dedupeCaseInsensitive(entries: readonly string[]): Map<string, string> {
+  const unique = new Map<string, string>();
   for (const entry of entries) {
     const key = entry.toUpperCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    unique.push(entry);
+    if (!unique.has(key)) unique.set(key, entry);
   }
   return unique;
+}
+
+/** Only fold articles and ampersands within an exact name. "The Congo" could mean either country. */
+function exactName(text: string): string {
+  const name = normalizeName(text.replaceAll('&', ' and '));
+  return name === 'the congo' ? name : name.replace(/^the /, '');
 }
 
 /** Index UNHCR's country table. Entries without an ISO3 code cannot be queried and are skipped. */
@@ -132,14 +132,19 @@ export function buildCountryTable(countries: readonly Country[]): CountryTable {
     byUnhcrCode.set(country.unhcrCode, country);
     for (const rawName of [country.name, country.nameLong, country.nameShort, country.nameFormal]) {
       if (!rawName) continue;
-      const key = normalizeName(rawName);
+      const key = exactName(rawName);
       if (!key) continue;
       const existing = byName.get(key);
       if (existing === undefined) byName.set(key, country);
       else if (existing !== country) byName.set(key, null);
     }
   }
-  return { byIso3, byIso2, byName, byUnhcrCode };
+  let maxNameWords = 1;
+  for (const names of [byName, COUNTRY_ALIASES, SHORT_COUNTRY_NAMES]) {
+    for (const key of names.keys())
+      maxNameWords = Math.max(maxNameWords, key.split(' ').length + 1);
+  }
+  return { byIso3, byIso2, byName, byUnhcrCode, maxNameWords };
 }
 
 /**
@@ -158,35 +163,36 @@ export function parseCodeList(value: string | string[] | undefined, field: strin
     const entries = dedupeCaseInsensitive(
       value.map((part) => part.trim()).filter((part) => part !== ''),
     );
-    assertWithinCap(entries.length, field);
-    return entries;
+    assertWithinCap(entries.size, field);
+    return [...entries.values()];
   }
 
   const trimmed = value.trim();
   if (trimmed === '') return [];
   if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+    let parsed: unknown;
     try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (Array.isArray(parsed) && parsed.every((item) => typeof item === 'string')) {
-        return parseCodeList(parsed, field);
-      }
-    } catch {
-      // Not valid JSON (e.g. single-quoted or unquoted bracketed list); handle below.
+      parsed = JSON.parse(trimmed);
+    } catch (error) {
+      // Single-quoted and unquoted bracketed lists use the delimiter parser below.
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+    if (Array.isArray(parsed) && parsed.every((item) => typeof item === 'string')) {
+      return parseCodeList(parsed, field);
     }
   }
 
-  if (splitDelimiters(trimmed).length === 0) return [];
+  const tokens = splitDelimiters(trimmed);
+  if (tokens.length === 0) return [];
 
   // Enforce the cap before any upstream read: comma-separated elements, or whitespace tokens when no comma.
-  if (trimmed.includes(',')) {
-    assertWithinCap(distinctCount(splitCommaElements(trimmed)), field);
-  } else {
-    assertWithinCap(distinctCount(splitDelimiters(trimmed)), field);
-  }
+  const entries = trimmed.includes(',') ? splitCommaElements(trimmed) : tokens;
+  assertWithinCap(dedupeCaseInsensitive(entries).size, field);
   return [trimmed];
 }
 
 type SingleMatch =
+  | { kind: 'connector' }
   | { kind: 'iso3'; iso3: string }
   | { kind: 'rewrite'; input: string; iso3: string }
   | { kind: 'unhcr'; code: string; suggestion: string }
@@ -203,7 +209,7 @@ function matchExact(raw: string, table: CountryTable): SingleMatch {
   const upper = raw.toUpperCase();
   if (table.byIso3.has(upper)) return { kind: 'iso3', iso3: upper };
 
-  const norm = normalizeName(raw);
+  const norm = exactName(raw);
   const aliasIso3 = norm ? COUNTRY_ALIASES.get(norm) : undefined;
   // A common name is never read as ISO2: UNHCR's table gives "Unknown" the alpha-2 code UK.
   const byIso2 = aliasIso3 === undefined ? table.byIso2.get(upper) : undefined;
@@ -233,28 +239,90 @@ function matchExact(raw: string, table: CountryTable): SingleMatch {
   return { kind: 'none' };
 }
 
-/**
- * Expand one raw entry against the loaded country table: try the whole entry
- * first, then (when it came from a string or contains delimiters) comma-separated
- * elements, and fall back to the legacy delimiter split for any element that is
- * not an exact match.
- */
-function expandEntry(raw: string, table: CountryTable, allowSplit: boolean): string[] {
-  const trimmed = raw.trim();
-  if (trimmed === '') return [];
-  if (matchExact(trimmed, table).kind !== 'none') return [trimmed];
-  if (!allowSplit) return [trimmed];
+type Candidate = { raw: string; match: SingleMatch; explicit?: boolean };
 
-  const commaParts = splitCommaElements(trimmed);
-  const expanded: string[] = [];
-  for (const part of commaParts) {
-    if (matchExact(part, table).kind !== 'none') {
-      expanded.push(part);
-    } else {
-      expanded.push(...splitDelimiters(part));
+/**
+ * Keep the longest exact name at each position, including any internal "and".
+ * Bound lookahead by the vocabulary, never by the remaining length of the input.
+ * Slice the original text so a rewrite still shows the spelling the caller used.
+ */
+function readPhrases(text: string, table: CountryTable): Candidate[] {
+  const words = [...text.matchAll(/\S+/g)];
+  const phrases: Candidate[] = [];
+  let consumed = 0;
+  scan: for (const [i, first] of words.entries()) {
+    if (first.index < consumed) continue;
+    for (const last of words.slice(i + 1, i + table.maxNameWords).reverse()) {
+      const end = last.index + last[0].length;
+      const raw = text.slice(first.index, end);
+      const match = matchExact(raw, table);
+      if (match.kind !== 'rewrite') continue;
+      phrases.push({ raw, match });
+      consumed = end;
+      continue scan;
+    }
+    for (const raw of splitDelimiters(first[0])) {
+      phrases.push({ raw, match: matchExact(raw, table) });
     }
   }
-  return expanded;
+  return phrases;
+}
+
+/** English linking words and list conjunctions from Intl.ListFormat that also name ISO codes. */
+const CONNECTORS = new Set([
+  'ar',
+  'are',
+  'at',
+  'au',
+  'by',
+  'et',
+  'in',
+  'ir',
+  'is',
+  'mo',
+  'na',
+  'ne',
+  'no',
+  'nor',
+  'pe',
+  'per',
+  'sau',
+  'to',
+  'va',
+  've',
+]);
+
+/** Arrays and complete comma elements are explicit entries. Only a whitespace split needs context. */
+function expandEntry(raw: string, table: CountryTable, allowSplit: boolean): Candidate[] {
+  const trimmed = raw.trim();
+  if (trimmed === '') return [];
+  const whole = matchExact(trimmed, table);
+  if (!allowSplit || whole.kind !== 'none') return [{ raw: trimmed, match: whole }];
+
+  const phrases: Candidate[] = splitCommaElements(trimmed).flatMap((part) => {
+    const exact = matchExact(part, table);
+    return exact.kind === 'none'
+      ? readPhrases(part, table)
+      : [{ raw: part, match: exact, explicit: true }];
+  });
+  const codesOnly = phrases.every(
+    ({ raw, match }) => match.kind === 'iso3' || table.byIso2.has(raw.toUpperCase()),
+  );
+  return phrases.filter((phrase, i) => {
+    if (phrase.explicit) return true;
+    const word = phrase.raw.toLowerCase();
+    const between = i > 0 && i < phrases.length - 1;
+    if (between && word === 'and') return codesOnly && phrase.raw === 'AND';
+    if (phrase.raw === phrase.raw.toUpperCase()) return true;
+
+    // Keep "sy in de" and "Germany fr", but never infer a third country from "SYR to DEU".
+    const direction = word === 'in' || word === 'to';
+    const route =
+      direction && phrases[i - 1]?.match.kind === 'iso3' && phrases[i + 1]?.match.kind === 'iso3';
+    const ambiguous = between ? CONNECTORS.has(word) : direction || word === 'and';
+    if (route || (!codesOnly && ambiguous)) phrase.match = { kind: 'connector' };
+    return true;
+  });
 }
 
 /**
@@ -268,20 +336,29 @@ export function resolveCountryCodes(
   options: { allowSplit?: boolean; field?: string } = {},
 ): CountryResolution {
   const allowSplit = options.allowSplit ?? true;
-  const expanded = dedupeCaseInsensitive(
-    entries.flatMap((entry) => expandEntry(entry, table, allowSplit)),
-  );
-  if (options.field) assertWithinCap(expanded.length, options.field);
+  const expanded = new Map<string, Candidate>();
+  for (const entry of entries) {
+    for (const candidate of expandEntry(entry, table, allowSplit)) {
+      const key = candidate.raw.toUpperCase();
+      // An explicit code elsewhere cannot make an ambiguous phrase valid.
+      if (!expanded.has(key) || candidate.match.kind === 'connector') expanded.set(key, candidate);
+    }
+  }
+  if (options.field) assertWithinCap(expanded.size, options.field);
 
   const iso3: string[] = [];
   const normalized: CodeRewrite[] = [];
   const unknown: string[] = [];
   const unresolved: string[] = [];
   const suggestions: string[] = [];
+  const connectors: string[] = [];
 
-  for (const entry of expanded) {
-    const match = matchExact(entry, table);
+  for (const { raw: entry, match } of expanded.values()) {
     switch (match.kind) {
+      case 'connector':
+        unknown.push(entry.toUpperCase());
+        connectors.push(entry);
+        break;
       case 'iso3':
         iso3.push(match.iso3);
         break;
@@ -302,6 +379,14 @@ export function resolveCountryCodes(
     }
   }
 
-  if (unknown.length > 0) return { ok: false, unknown, unresolved, suggestions };
+  if (unknown.length > 0) {
+    return {
+      ok: false,
+      unknown,
+      unresolved,
+      suggestions,
+      ...(connectors.length > 0 && { connectors }),
+    };
+  }
   return { ok: true, iso3: [...new Set(iso3)], normalized };
 }

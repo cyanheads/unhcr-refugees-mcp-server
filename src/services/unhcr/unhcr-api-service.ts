@@ -227,7 +227,16 @@ function parseEnvelope(body: string, reference?: ReferencePage): Envelope {
   if (!isRecord(parsed) || !Array.isArray(parsed.items)) {
     throw serviceUnavailable('UNHCR API returned JSON without an items array.');
   }
-  const maxPages = Number(parsed.maxPages);
+  const { maxPages } = parsed;
+  // A missing count must not turn the first row into the entire published year range.
+  if (
+    typeof maxPages !== 'number' ||
+    !Number.isSafeInteger(maxPages) ||
+    maxPages < 0 ||
+    (maxPages === 0 && parsed.items.length > 0)
+  ) {
+    throw serviceUnavailable('UNHCR API returned an invalid page count.');
+  }
   const items = parsed.items.filter(isRecord);
   if (reference) {
     if (!items.some(reference.accepts)) {
@@ -235,18 +244,13 @@ function parseEnvelope(body: string, reference?: ReferencePage): Envelope {
     }
     if (
       parsed.page !== reference.index ||
-      typeof parsed.maxPages !== 'number' ||
-      !Number.isSafeInteger(maxPages) ||
       maxPages < reference.index ||
       (reference.maxPages !== undefined && maxPages !== reference.maxPages)
     ) {
       throw serviceUnavailable('UNHCR API returned inconsistent pagination for a reference list.');
     }
   }
-  return {
-    items,
-    maxPages: Number.isInteger(maxPages) && maxPages >= 0 ? maxPages : 1,
-  };
+  return { items, maxPages };
 }
 
 /** A bounded outage can use an already complete reference list. */
@@ -295,16 +299,9 @@ function raceSignal<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-/** Whole seconds to wait from a `retryAfter` that may be seconds or an HTTP-date. */
+/** The framework normalizes both Retry-After header formats to whole seconds. */
 function retryAfterSeconds(value: unknown): number {
-  if (typeof value === 'number' && Number.isFinite(value)) return Math.max(1, Math.ceil(value));
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    if (/^\d+$/.test(trimmed)) return Math.max(1, Number(trimmed));
-    const at = Date.parse(trimmed);
-    if (!Number.isNaN(at)) return Math.max(1, Math.ceil((at - Date.now()) / 1000));
-  }
-  return DEFAULT_RETRY_AFTER_SECONDS;
+  return typeof value === 'number' ? Math.max(1, value) : DEFAULT_RETRY_AFTER_SECONDS;
 }
 
 /**

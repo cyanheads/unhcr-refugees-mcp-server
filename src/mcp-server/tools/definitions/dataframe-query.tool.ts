@@ -20,6 +20,7 @@ import {
   DATAFRAME_NAME,
   DATAFRAME_NAME_LENGTH,
   getCanvasBridge,
+  rowCountLabel,
 } from '@/services/canvas-bridge/canvas-bridge.js';
 import { type CountClamp, clampCount, countSchema } from '../shared/counts.js';
 import { blankAsUnset, scalarInput } from '../shared/inputs.js';
@@ -111,7 +112,9 @@ export function defineDataframeQueryTool({
         .describe(
           'Original incomplete upstream dataframe handles; retained through saved descendants.',
         ),
-      columns: z.array(z.string()).describe('Column names in projection order.'),
+      columns: z
+        .array(z.string())
+        .describe('Distinct row keys in projection order. Duplicate labels may gain suffixes.'),
       row_count: z
         .number()
         .int()
@@ -194,7 +197,7 @@ export function defineDataframeQueryTool({
         code: JsonRpcErrorCode.ValidationError,
         severity: 'notice',
         thrownBy: 'service',
-        when: 'A statement opening with a read keyword (SELECT, WITH, FROM, VALUES, …) does not parse, or the SELECT fails to prepare: an unknown column, table, or function, or an invalid expression',
+        when: 'A read statement fails to parse or prepare (unknown column, table or function, or invalid expression), or its final column names cannot be represented as distinct row keys',
         recovery:
           'Check SQL syntax, column names, and table names against unhcr_dataframe_describe, and put AS before an alias that is an SQL keyword.',
       },
@@ -337,13 +340,13 @@ export function defineDataframeQueryTool({
         );
       } else if (output.row_count_capped) {
         fragments.push(
-          `Showing ${shown} rows. More than row_limit (${rowLimit.effective}) matched, so row_count is the cap, not the full size. ${rest}`,
+          `Showing ${rowCountLabel(shown)}. More than row_limit (${rowLimit.effective}) matched, so row_count is the cap, not the full size. ${rest}`,
         );
       } else if (result.rowCount > shown) {
         fragments.push(
           meta
-            ? `Showing ${shown} of ${result.rowCount} rows; the full result is saved as ${meta.tableName}, so query it for the rest.`
-            : `Showing ${shown} of ${result.rowCount} rows. ${rest}`,
+            ? `Showing ${shown} of ${rowCountLabel(result.rowCount)}; the full result is saved as ${meta.tableName}, so query it for the rest.`
+            : `Showing ${shown} of ${rowCountLabel(result.rowCount)}. ${rest}`,
         );
       }
 

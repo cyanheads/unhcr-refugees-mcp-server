@@ -134,7 +134,7 @@ describe('DATASETS', () => {
     expect(byDataset.get('footnotes')).toMatchObject({
       tool: 'unhcr_get_population',
       measure: null,
-      note: 'UNHCR’s per-country data caveats, attached to the results of every unhcr_get_* tool.',
+      note: 'UNHCR’s country caveats for the API datasets. The displacement flow snapshot has separate methodology notes.',
     });
   });
 
@@ -144,8 +144,8 @@ describe('DATASETS', () => {
   });
 });
 
-describe('DATASETS, all eight', () => {
-  it('lists every dataset once, in coverage order, with the endpoint its span is probed from', () => {
+describe('DATASETS, all nine', () => {
+  it('lists every dataset once, in coverage order, with its coverage source', () => {
     expect(
       DATASETS.map(({ dataset, endpoint, tool, measure }) => [dataset, endpoint, tool, measure]),
     ).toEqual([
@@ -154,6 +154,7 @@ describe('DATASETS, all eight', () => {
       ['asylum_applications', 'asylum-applications', 'unhcr_get_asylum_applications', 'flow'],
       ['asylum_decisions', 'asylum-decisions', 'unhcr_get_asylum_decisions', 'flow'],
       ['solutions', 'solutions', 'unhcr_get_solutions', 'flow'],
+      ['displacement_flows', 'displacement-flows', 'unhcr_get_displacement_flows', 'flow'],
       ['unrwa', 'unrwa', 'unhcr_get_population', 'stock'],
       ['idmc', 'idmc', 'unhcr_get_population', 'stock'],
       ['footnotes', 'footnotes', 'unhcr_get_population', null],

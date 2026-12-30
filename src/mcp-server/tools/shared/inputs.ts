@@ -119,7 +119,21 @@ function codeArray<const T extends readonly [string, ...string[]], S extends z.Z
     .check(({ value }) => {
       if (rewritten) normalizedLists.add(value);
     });
-  return z.preprocess((value) => {
+  return z.preprocess((value, ctx) => {
+    // Only strict split_by refuses case and padding. An enum issue invites framework repair.
+    if (
+      !normalize &&
+      Array.isArray(value) &&
+      value.some((entry) => typeof entry === 'string' && entry !== fold(entry))
+    ) {
+      const parsed = list.safeParse(value);
+      if (!parsed.success) {
+        for (const { path, message } of parsed.error.issues) {
+          ctx.addIssue({ code: 'custom', path, message });
+        }
+        return z.NEVER;
+      }
+    }
     const read = normalize ? readCodes(value, fold) : value;
     rewritten = read !== value;
     return read;
@@ -179,9 +193,9 @@ export const splitByList = <const T extends readonly [string, ...string[]], S ex
 /**
  * A country filter, as a string or a list. `parseCodeList` counts the cap on
  * distinct codes for both forms; these schema bounds sit above it, so any
- * well-formed list reaches that one check. The string bound fits the cap in the
- * widest accepted spelling, `["ABW", "AFG"]` (7 characters a code); the list
- * bound counts entries before de-duplication.
+ * list of ISO3 codes reaches that one check. The string bound fits the cap in
+ * JSON form, `["ABW", "AFG"]` (7 characters a code). Use arrays for long lists
+ * of names. The list bound counts entries before de-duplication.
  */
 const countryList = (dimension: string) =>
   blankAsUnset(
@@ -191,13 +205,13 @@ const countryList = (dimension: string) =>
           .string()
           .max(MAX_COUNTRY_CODES * 7)
           .describe(
-            'One code or exact country name, or several separated by commas (or spaces for codes), e.g. "SYR", "Afghanistan", or "Turkey, Sri Lanka".',
+            'One code or exact name, or several separated by commas, spaces or "and". Write codes that read as connecting words in capitals. "SYR AND AFG" includes Andorra, "Syria and Afghanistan" does not. Use an array for lists containing names with commas.',
           ),
         z
           .array(z.string().max(100))
           .max(1_000)
           .describe(
-            'Codes or exact country names as a list, e.g. ["SYR", "AFG"] or ["Afghanistan", "Iran"].',
+            'One code or exact name per entry, e.g. ["SYR", "AFG"] or ["Congo, Dem. Rep.", "Iran"].',
           ),
       ])
       .optional(),
@@ -224,10 +238,10 @@ export const yearInputs = (normalize: boolean) => ({
 /** Country filters, expand, and the year window shared by every data tool. */
 export const scopeInputs = {
   origin: countryList(
-    `Country of origin — where people fled from — as ISO3 codes (SYR, AFG) or exact country names (Afghanistan, Syria, Sri Lanka), case-insensitive. ISO 3166 alpha-2 codes (SY) and exact names or common aliases (Turkey, UK) are rewritten to ISO3 and echoed in applied_scope.normalized and the notice. UNHCR's own codes (GFR) are rejected with the ISO3 to pass instead, and partial or ambiguous names are rejected: look them up with unhcr_list_reference (topic countries, name_contains). Each listed country returns its own rows; countries are never summed together. At most ${MAX_COUNTRY_CODES} distinct entries, enough to list every country in UNHCR's country list. Omit to sum every origin into one row, or set expand to list each.`,
+    `Country of origin — where people fled from — as ISO3 codes (SYR, AFG) or exact names. ISO 3166 alpha-2 codes (SY), names and common aliases (Turkey, UK, U.S.) are rewritten to ISO3 and echoed in applied_scope.normalized and the notice. Congo means the Republic of the Congo (COG). Use COD for the Democratic Republic of the Congo. UNHCR-only codes (GFR) are rejected with the ISO3 to pass instead. Look up partial or ambiguous names with unhcr_list_reference (topic countries, name_contains). Each listed country returns its own rows. At most ${MAX_COUNTRY_CODES} distinct entries, enough for every country in UNHCR's list. Omit to sum every origin into one row, or set expand to list each.`,
   ),
   asylum: countryList(
-    `Country of asylum — where people sought or hold protection; for returns, the country they returned from — as ISO3 codes (DEU, TUR) or exact country names (Germany, Iran), case-insensitive, same rules and limit as origin. Omit to sum every asylum country into one row, or set expand to list each.`,
+    `Country of asylum — where people sought or hold protection, or the country they returned from for returns — as ISO3 codes (DEU, TUR) or exact country names (Germany, Iran), same rules and limit as origin. Omit to sum every asylum country into one row, or set expand to list each.`,
   ),
   expand: blankAsUnset(z.enum(['none', 'origin', 'asylum', 'both']).default('none')).describe(
     'List every country, one row each, for a dimension that origin or asylum leaves unfiltered: origin, asylum, or both. Default none, where an unfiltered dimension is summed into one row. Expanding a dimension that origin or asylum already filters is rejected.',

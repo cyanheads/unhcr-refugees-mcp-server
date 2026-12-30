@@ -232,7 +232,7 @@ describe('success, both surfaces', () => {
       '| 2024 | Syrian Arab Rep. [SYR · UNHCR SYR] | Germany [DEU · UNHCR GFR] | 725,102 | 62,959 | — | 0 | 0 | 0 | 0 | 0 | 0 |',
       '### Footnotes (1 of 1)',
       '> Since 2022, the total figure of refugees from Ukraine in Germany',
-      '- **2025** · any origin, asylum DEU · types REF · 1 rows matched',
+      '- **2025** · any origin, asylum DEU · types REF · 1 row matched',
       '### Data notes',
       '- null means UNHCR marks the category not applicable or not collected',
       `Source: UNHCR Refugee Population Statistics Database (CC BY 4.0); terms: ${TERMS_URL}.`,
@@ -300,8 +300,8 @@ describe('success, both surfaces', () => {
     for (const expected of [
       '### Footnotes (4 of 4)',
       '- **2024 - 2025** · origin SYR, any asylum · types RET, RDP · 4 rows matched',
-      '- **2024** · origin SYR, any asylum · types IDP · 1 rows matched',
-      '- **2024** · origin SYR, any asylum · types IOC · 1 rows matched',
+      '- **2024** · origin SYR, any asylum · types IDP · 1 row matched',
+      '- **2024** · origin SYR, any asylum · types IOC · 1 row matched',
       '> IDP figures for Syria are estimates.',
     ]) {
       expect(text).toContain(expected);
@@ -827,6 +827,14 @@ describe('companion series', () => {
 });
 
 describe('footnote ranking', () => {
+  it('flags country caveats for types in the summed rows only', async () => {
+    const result = await runToolContract(getPopulationTool, { origin: 'SYR', year_from: 2025 });
+    expect(structuredOf(result).data_notes).toContainEqual(
+      expect.stringContaining('summed over asylum'),
+    );
+    expect(textOf(result.content)).toContain('expand to "asylum"');
+  });
+
   const asylumNote = (asylum: string | null, footnote: string) =>
     footnoteRow({ footnote, year: '2025', coo: null, coa: asylum, population_type: 'REF' });
 
@@ -1123,9 +1131,9 @@ describe('nowcast', () => {
     const isoOf = (rows: readonly { asylum_iso3: string | null }[] | undefined) =>
       rows?.map((row) => row.asylum_iso3);
     const nowcastPointer = (name: string, rows: number) =>
-      `The nowcast is staged as its own dataframe, ${name} (${rows} rows); inspect it with unhcr_dataframe_describe and query it with unhcr_dataframe_query.`;
+      `The nowcast is staged as its own dataframe, ${name} (${rows} ${rows === 1 ? 'row' : 'rows'}); inspect it with unhcr_dataframe_describe and query it with unhcr_dataframe_query.`;
     const yearEndPointer = (name: string, rows: number) =>
-      `Full set staged as ${name} (${rows} rows). Use unhcr_dataframe_describe to inspect its columns, then unhcr_dataframe_query to analyze it with SQL.`;
+      `Full set staged as ${name} (${rows} ${rows === 1 ? 'row' : 'rows'}). Use unhcr_dataframe_describe to inspect its columns, then unhcr_dataframe_query to analyze it with SQL.`;
 
     it.each([
       ['refugees', 3, ['DEU', 'TUR', 'JOR']],

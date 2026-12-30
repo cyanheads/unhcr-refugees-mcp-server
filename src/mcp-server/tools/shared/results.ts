@@ -17,15 +17,17 @@ import {
   dataframeGuidance,
   errorText,
   getCanvasBridge,
+  rowCountLabel,
   type StagedDataset,
 } from '@/services/canvas-bridge/canvas-bridge.js';
 import {
   ATTRIBUTION_SOURCE,
   DATA_LICENSE,
-  type ProbedDataset,
+  type Dataset,
   type Provider,
   TERMS_URL,
 } from '@/services/unhcr/codes.js';
+import { normalizeName } from '@/services/unhcr/country-aliases.js';
 import { reportingPeriods } from '@/services/unhcr/reporting-periods.js';
 import type { NowcastRow, RowIdentity } from '@/services/unhcr/types.js';
 import { getUnhcrService, staleReferenceNotices } from '@/services/unhcr/unhcr-api-service.js';
@@ -134,7 +136,7 @@ export interface FinishInput<R extends RowIdentity> {
    * INTEGER columns unless `columnTypes` names another type.
    */
   countFields: readonly (keyof R & string)[];
-  dataset: ProbedDataset;
+  dataset: Dataset;
   /** Dataset name used in the empty-result notice ("population", "solutions"). */
   datasetLabel: string;
   /** Latest published year of `/demographics/`, for recent-year period labels. */
@@ -167,7 +169,7 @@ export interface FinishInput<R extends RowIdentity> {
   providers: Provider[];
   queryParams: Record<string, unknown>;
   /** Override the row years for joined sources, each with its own reported values. */
-  reportingSources?: readonly { dataset: ProbedDataset; rows: readonly RowIdentity[] }[];
+  reportingSources?: readonly { dataset: Dataset; rows: readonly RowIdentity[] }[];
   rows: readonly R[];
   /**
    * The resolved scope: its codes, window, and clamps shape the notice, and
@@ -366,7 +368,7 @@ export interface FinishResult<R> {
 
 /** The pointer that travels with every `nowcast_dataset` handle. */
 const nowcastGuidance = (dataset: StagedDataset): string =>
-  `The nowcast is staged as its own dataframe, ${dataset.name} (${dataset.row_count} rows); inspect it with unhcr_dataframe_describe and query it with unhcr_dataframe_query.`;
+  `The nowcast is staged as its own dataframe, ${dataset.name} (${rowCountLabel(dataset.row_count)}); inspect it with unhcr_dataframe_describe and query it with unhcr_dataframe_query.`;
 
 /**
  * Sort, cut, and stage the nowcast at the call's effective limit, returning
@@ -477,10 +479,16 @@ export async function finishRows<R extends RowIdentity>(
   const overflow = total > limit;
   const fragments = [...input.scope.clamps];
   if (input.scope.normalized.length > 0) {
+    let congo = false;
     const rewrites = input.scope.normalized
-      .map((rewrite) => `${inline(rewrite.input)} → ${rewrite.iso3}`)
+      .map(({ input, iso3 }) => {
+        const bareCongo = iso3 === 'COG' && normalizeName(input) === 'congo';
+        congo ||= bareCongo;
+        return `${inline(input)} → ${iso3}${bareCongo ? ' (Republic of the Congo)' : ''}`;
+      })
       .join(', ');
     fragments.push(`Resolved country inputs: ${rewrites}.`);
+    if (congo) fragments.push('For the Democratic Republic of the Congo, pass COD.');
   }
   if (clamp.notice) fragments.push(clamp.notice);
   if (total === 0) {

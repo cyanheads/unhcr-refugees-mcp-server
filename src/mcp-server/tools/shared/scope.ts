@@ -13,13 +13,14 @@
  */
 
 import type { Context } from '@cyanheads/mcp-ts-core';
-import type { ProbedDataset } from '@/services/unhcr/codes.js';
+import type { Dataset, ProbedDataset } from '@/services/unhcr/codes.js';
 import {
   type CodeRewrite,
   type CountryResolution,
   parseCodeList,
   resolveCountryCodes,
 } from '@/services/unhcr/country-input.js';
+import release from '@/services/unhcr/displacement-release.json' with { type: 'json' };
 import { needsDemographicsCoverage } from '@/services/unhcr/reporting-periods.js';
 import type { Coverage, DatasetQuery, DimensionScope } from '@/services/unhcr/types.js';
 import { getUnhcrService } from '@/services/unhcr/unhcr-api-service.js';
@@ -106,8 +107,9 @@ export type ScopeFailure =
 export type ScopeOutcome =
   { ok: true; scope: ResolvedScope } | { ok: false; failure: ScopeFailure };
 
-/** Human label per probed dataset, for messages. */
-const DATASET_LABEL: Record<ProbedDataset, string> = {
+/** Human label per dataset, for messages. */
+const DATASET_LABEL: Record<Dataset, string> = {
+  'displacement-flows': 'Displacement flow',
   population: 'Population',
   demographics: 'Demographics',
   'asylum-applications': 'Asylum-application',
@@ -129,14 +131,22 @@ function unknownCodes(
   const unknown = failed.flatMap(({ resolution }) => resolution.unknown);
   const suggestions = failed.flatMap(({ resolution }) => resolution.suggestions);
   const unresolved = failed.flatMap(({ resolution }) => resolution.unresolved);
+  const connectors = failed.flatMap(({ resolution }) => resolution.connectors ?? []);
   const listing = failed.map(
     ({ field, resolution }) => `${field} ${resolution.unknown.join(', ')}`,
   );
   const failure: ScopeFailure = {
     reason: 'unknown_country_code',
-    message: `Not an ISO3 code in UNHCR's country list: ${listing.join('; ')}.`,
+    message: connectors.length
+      ? `Ambiguous country input (${listing.join('; ')}). ${connectors.join(', ')} can read as connecting words or country codes.`
+      : `Not an ISO3 code in UNHCR's country list: ${listing.join('; ')}.`,
     data: { codes: unknown },
   };
+  if (connectors.length > 0) {
+    suggestions.unshift(
+      'For a route, separate origin and asylum into their own fields. For a country list, remove connecting words or use uppercase codes or an array of codes.',
+    );
+  }
   if (suggestions.length === 0) return failure;
   const routing =
     unresolved.length > 0
@@ -147,10 +157,18 @@ function unknownCodes(
   return { ...failure, hint: [...suggestions, ...routing].join(' ') };
 }
 
+/** The packaged release has its own span, independent of API refreshes. */
+export function datasetCoverage(dataset: Dataset, ctx: Context): Promise<Coverage> {
+  if (dataset === 'displacement-flows') {
+    return Promise.resolve({ firstYear: release.firstYear, latestYear: release.latestYear });
+  }
+  return getUnhcrService().coverage(dataset, ctx);
+}
+
 /** Resolve and validate the shared scope inputs for one dataset. */
 export async function resolveScope(
   input: ScopeInput,
-  dataset: ProbedDataset,
+  dataset: Dataset,
   ctx: Context,
 ): Promise<ScopeOutcome> {
   const originCodes = parseCodeList(input.origin, 'origin');
@@ -220,7 +238,7 @@ export async function resolveScope(
     normalized,
   };
 
-  const coverage = await service.coverage(dataset, ctx);
+  const coverage = await datasetCoverage(dataset, ctx);
   const span = yearSpan(coverage.firstYear, coverage.latestYear);
   const requestedFrom = input.year_from ?? coverage.firstYear;
   const requestedTo = input.year_to ?? Math.max(coverage.latestYear, requestedFrom);

@@ -2,8 +2,8 @@
  * @fileoverview unhcr_list_reference — decodes the vocabulary the unhcr_*
  * tools key on: countries (ISO3 ↔ ISO2 ↔ UNHCR code ↔ names ↔ regions), UNHCR's
  * regional bureaus, each dataset's coverage years, population-type
- * definitions, and asylum code lists. Countries, regions, and coverage come
- * from the live API (cached 24 h); the rest are static tables.
+ * definitions, and asylum code lists. Countries, regions, and API coverage
+ * come from the live API. Displacement flow coverage ships with the data.
  * @module mcp-server/tools/definitions/list-reference
  */
 
@@ -17,6 +17,7 @@ import type { Country } from '@/services/unhcr/types.js';
 import { getUnhcrService, staleReferenceNotices } from '@/services/unhcr/unhcr-api-service.js';
 import { blankAsUnset } from '../shared/inputs.js';
 import { cell, inline, table } from '../shared/markdown.js';
+import { datasetCoverage } from '../shared/scope.js';
 
 const TOPICS = ['countries', 'regions', 'coverage', 'population_types', 'asylum_codes'] as const;
 
@@ -84,7 +85,7 @@ export const listReferenceTool = tool('unhcr_list_reference', {
         "countries: every queryable country with its codes, names, and regions. regions: UNHCR's regional bureaus. coverage: first and latest year of each dataset, plus the current nowcast month. population_types: what each population type counts and which output column carries it. asylum_codes: asylum authority, application stage, decision level, and unit codes.",
       ),
     name_contains: blankAsUnset(z.string().max(200).optional()).describe(
-      'For topic countries only: keep countries whose names, in UNHCR’s English spelling, contain every word given, ignoring case, accents, and punctuation, or whose ISO3, ISO2, or UNHCR code equals a word ("syria", "turkiye", "britain", "deu"). Words match every name variant UNHCR records, including short and formal names the output does not list. Some common English names UNHCR does not use ("turkey", "ivory coast", "uk") return just their country when given alone, with a notice. No fuzzy matching.',
+      'For topic countries only: keep countries whose names, in UNHCR’s English spelling, contain every word given, ignoring case, accents, and punctuation, or whose ISO3, ISO2, or UNHCR code equals a word ("syria", "turkiye", "britain", "deu"). Words match every name variant UNHCR records, including short and formal names the output does not list. Some common English names ("turkey", "ivory coast", "uk", "U.S.") return just their country when given alone, with a notice. Bare "us" remains a substring search. No fuzzy matching.',
     ),
   }),
 
@@ -141,7 +142,7 @@ export const listReferenceTool = tool('unhcr_list_reference', {
             dataset: z
               .string()
               .describe(
-                'Dataset key: population, demographics, asylum_applications, asylum_decisions, solutions, unrwa, idmc, or footnotes.',
+                'Dataset key: population, demographics, asylum_applications, asylum_decisions, solutions, displacement_flows, unrwa, idmc, or footnotes.',
               ),
             tool: z.string().describe('The tool that returns this dataset.'),
             measure: z
@@ -251,18 +252,21 @@ export const listReferenceTool = tool('unhcr_list_reference', {
           service.regions(ctx),
         ]);
         const name = normalizeName(query);
-        const aliasIso3 = COUNTRY_ALIASES.get(name);
+        // Initials identify the country. Bare "us" also occurs in Austria, Australia, etc.
+        const usInitials = name === 'us' && query.normalize('NFKD').toLowerCase().includes('u.s');
+        const aliasIso3 = usInitials ? 'USA' : COUNTRY_ALIASES.get(name);
         const aliased = aliasIso3 === undefined ? undefined : countryTable.byIso3.get(aliasIso3);
         // A query with no Latin letter or digit leaves no token, and matches nothing rather than everything.
         const matchable = query === '' || name !== '';
         const queryable = list.filter(
           (country): country is Country & { iso3: string } => country.iso3 !== null,
         );
-        const matched = aliased
-          ? queryable.filter((country) => country === aliased)
-          : matchable
-            ? matchCountries(queryable, query)
-            : [];
+        const matched =
+          aliased || usInitials
+            ? queryable.filter((country) => country === aliased)
+            : matchable
+              ? matchCountries(queryable, query)
+              : [];
         const countries = matched
           .sort((a, b) => a.name.localeCompare(b.name))
           .map((country) => ({
@@ -279,7 +283,7 @@ export const listReferenceTool = tool('unhcr_list_reference', {
         ctx.enrich.total(countries.length);
         if (aliased) {
           notices.push(
-            `Read "${name}" as ${inline(aliased.name)} (ISO3 ${aliased.iso3}), UNHCR's name for the country.`,
+            `Read "${usInitials ? 'U.S.' : name}" as ${inline(aliased.name)} (ISO3 ${aliased.iso3}), UNHCR's name for the country.`,
           );
         } else if (countries.length === 0) {
           const why = matchable
@@ -308,7 +312,7 @@ export const listReferenceTool = tool('unhcr_list_reference', {
         const [spans, footnotes, nowcast] = await Promise.all([
           Promise.all(
             DATASETS.map(async ({ endpoint }) =>
-              endpoint === 'footnotes' ? undefined : service.coverage(endpoint, ctx),
+              endpoint === 'footnotes' ? undefined : datasetCoverage(endpoint, ctx),
             ),
           ),
           service.footnotes(ctx),

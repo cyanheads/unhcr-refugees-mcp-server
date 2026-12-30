@@ -1,8 +1,7 @@
 /**
  * @fileoverview Tests for country input normalization against a country
  * table built from recorded `/countries/` rows: ISO3 in any case, ISO2
- * rewritten to ISO3, UNHCR codes and common country names refused with the
- * exact ISO3, and UNHCR's "UK" (Unknown) never read as the United Kingdom.
+ * rewritten to ISO3, exact names and aliases, and UNHCR-only code refusals.
  * @module tests/services/unhcr/country-input.test
  */
 
@@ -124,6 +123,22 @@ describe('parseCodeList', () => {
     expect(parseCodeList('["", " "]', 'origin')).toEqual([]);
   });
 
+  it.each(['origin', 'asylum'])(
+    'counts comma-bearing JSON entries before resolving %s',
+    (field) => {
+      const names = Array.from({ length: 251 }, (_, i) =>
+        i.toString(16).padStart(2, '0').split('').join(','),
+      );
+      const atCap = names.slice(0, 250);
+      expect(parseCodeList(JSON.stringify([...atCap, '0,0']), field)).toEqual(atCap);
+      expect(() => parseCodeList(JSON.stringify(names), field)).toThrow(
+        expect.objectContaining({
+          data: expect.objectContaining({ reason: 'too_many_country_codes', field, count: 251 }),
+        }),
+      );
+    },
+  );
+
   it('applies the cap to a list encoded into a string', () => {
     const codes = Array.from({ length: 251 }, (_, i) => `C${String(i).padStart(3, '0')}`);
     expect(parseCodeList(JSON.stringify(codes.slice(1)), 'asylum')).toHaveLength(250);
@@ -187,7 +202,174 @@ describe('parseCodeList CPU cost', () => {
   });
 });
 
+/** World Bank spellings and short names absent from the recorded UNHCR rows. */
+const names = [
+  ['USA', 'U.S.', 'U.S.A.', 'the United States'],
+  ['GBR', 'Great Britain', 'the UK'],
+  ['BIH', 'Bosnia', 'Bosnia & Herzegovina'],
+  ['BRN', 'Brunei'],
+  ['COD', 'Democratic Republic of Congo', 'Congo, Dem. Rep.'],
+  ['COG', 'Congo, Rep.', 'Republic of the Congo', 'Congo, Republic of'],
+  ['BES', 'Bonaire, Sint Eustatius and Saba'],
+  ['UNK', 'Unknown/other'],
+  ['EGY', 'Egypt, Arab Rep.'],
+  ['FSM', 'Micronesia, Fed. Sts.'],
+  ['GMB', 'Gambia, The', 'The Gambia'],
+  ['BHS', 'Bahamas, The'],
+  ['HKG', 'Hong Kong SAR, China'],
+  ['MAC', 'Macao SAR, China'],
+  ['IRN', 'Iran (Islamic Republic of)', 'Iran, Islamic Rep.'],
+  ['KOR', 'Korea, Rep.'],
+  ['MAF', 'St. Martin (French part)'],
+  ['MKD', 'Macedonia'],
+  ['PRI', 'Puerto Rico (US)'],
+  ['PRK', "Korea, Dem. People's Rep."],
+  ['REU', 'La Réunion'],
+  ['SOM', 'Somalia, Fed. Rep.'],
+  ['VEN', 'Venezuela, RB'],
+  ['YEM', 'Yemen, Rep.'],
+  ['KGZ', 'Kyrgyz Republic', 'the Kyrgyz Republic'],
+  ['SVK', 'Slovak Republic'],
+  ['PHL', 'the Philippines'],
+] as const;
+
+describe('country phrases', () => {
+  let countries: CountryTable;
+  beforeAll(() => {
+    const country = (
+      iso3: string,
+      name: string,
+      iso2: string | null = null,
+      nameFormal: string | null = null,
+    ): Country => ({
+      iso3,
+      name,
+      iso2,
+      nameFormal,
+      unhcrCode: iso3,
+      nameLong: null,
+      nameShort: null,
+      nameOrigin: null,
+      nationality: null,
+      majorArea: null,
+      unsdRegion: null,
+    });
+    const extra = [
+      country('AND', 'Andorra', 'AD'),
+      country('LAO', 'Lao People’s Democratic Republic', 'LA'),
+      country('USA', 'United States', 'US'),
+      country('COG', 'Congo', 'CG', 'the Republic of the Congo'),
+      country('KGZ', 'Kyrgyzstan', 'KG', 'the Kyrgyz Republic'),
+      country('SVK', 'Slovakia', 'SK', 'the Slovak Republic'),
+      country('PHL', 'Philippines', 'PH'),
+      country('BIH', 'Bosnia and Herzegovina', 'BA'),
+      country('GMB', 'Gambia', 'GM'),
+      country('FRA', 'France', 'FR'),
+      country('REU', 'Reunion', 'RE'),
+      country('IND', 'India', 'IN'),
+      country('TON', 'Tonga', 'TO'),
+      country('ETH', 'Ethiopia', 'ET'),
+      country('SAU', 'Saudi Arabia', 'SA'),
+      country('CAN', 'Canada', 'CA'),
+      country('BLR', 'Belarus', 'BY'),
+    ];
+    const rows = [...table.byIso3.values(), ...extra];
+    for (const [iso3] of names) {
+      if (!rows.some((row) => row.iso3 === iso3)) rows.push(country(iso3, iso3));
+    }
+    countries = buildCountryTable(rows);
+  });
+
+  it.each(names.flatMap(([iso3, ...variants]) => variants.map((input) => ({ input, iso3 }))))(
+    'resolves $input alone and as one array entry',
+    ({ input, iso3 }) => {
+      for (const allowSplit of [true, false]) {
+        expect(resolveCountryCodes([input], countries, { allowSplit })).toEqual({
+          ok: true,
+          iso3: [iso3],
+          normalized: [{ input, iso3 }],
+        });
+      }
+    },
+  );
+
+  it.each([
+    ['Syria and Afghanistan', ['SYR', 'AFG']],
+    ['Turkey, Syria, and Iraq', ['TUR', 'SYR', 'IRQ']],
+    ['SYR and AFG', ['SYR', 'AFG']],
+    ['SYR AND AFG', ['SYR', 'AND', 'AFG']],
+    ['Syria AND Afghanistan', ['SYR', 'AFG']],
+    ['AND, DEU', ['AND', 'DEU']],
+    ['Syria, AND, Afghanistan', ['SYR', 'AND', 'AFG']],
+    ['Germany fra', ['DEU', 'FRA']],
+    ['Germany fr', ['DEU', 'FRA']],
+    ['Germany ET Syria', ['DEU', 'ETH', 'SYR']],
+    ['Germany, et, Syria', ['DEU', 'ETH', 'SYR']],
+    ['Syria AND', ['SYR', 'AND']],
+    ['IN Syria', ['IND', 'SYR']],
+    ['syr sau afg', ['SYR', 'SAU', 'AFG']],
+    ['Germany can', ['DEU', 'CAN']],
+    ['de at sy', ['DEU', 'AUT', 'SYR']],
+    ['SYR, AND Germany', ['SYR', 'DEU']],
+    ['Syria, AND DEU', ['SYR', 'DEU']],
+    ['sy in de', ['SYR', 'IND', 'DEU']],
+    ['SYR CAN DEU', ['SYR', 'CAN', 'DEU']],
+    ['SYR, IN, DEU', ['SYR', 'IND', 'DEU']],
+    ['Germany IN Syria', ['DEU', 'IND', 'SYR']],
+    ['U.S. and Bosnia and Herzegovina and the UK', ['USA', 'BIH', 'GBR']],
+    ['La Réunion, and West Bank and Gaza', ['REU', 'PSE']],
+    ['Syria and Bosnia & Herzegovina, DEU', ['SYR', 'BIH', 'DEU']],
+    ['United States and the Republic of the Congo', ['USA', 'COG']],
+    ['DEU La Réunion and Syria', ['DEU', 'REU', 'SYR']],
+  ])('reads %s without inventing a country', (input, iso3) => {
+    expect(resolveCountryCodes([input], countries)).toMatchObject({ ok: true, iso3 });
+  });
+
+  it.each([
+    'the Congo',
+    'Korea',
+    'St Martin',
+    'England',
+    'Gaza',
+    'Kosovo',
+    'Taiwan',
+    'CAR',
+    'UAE',
+    'Syria to Turkey',
+    'Germany in Syria',
+    'Syria and',
+    'And Syria',
+    'Syria to',
+    'in Syria',
+    'Syria In',
+    'Germany, et Syria',
+    'Germany sau Syria',
+    'SYR to DEU',
+    'Syria, by Germany',
+    'Syria at Germany',
+    'Turkey or Iraq',
+    'Turkey vs Iraq',
+    'Turkey as Iraq',
+    'Turkey from Iraq',
+    'Germany, IN, Syria in Iraq',
+    'Syria & Germany',
+  ])('refuses ambiguous, unknown or prose input %s', (input) => {
+    expect(resolveCountryCodes([input], countries)).toMatchObject({ ok: false });
+  });
+});
+
 describe('resolveCountryCodes', () => {
+  it('keeps ISO3 precedence, case-insensitive mixed codes and exact names intact', () => {
+    for (const [input, iso3] of [
+      ['Germany afg', ['DEU', 'AFG']],
+      ['Germany aT', ['DEU', 'AUT']],
+      ['Syria, at, Turkey', ['SYR', 'AUT', 'TUR']],
+      ['West Bank and Gaza, UNK', ['PSE', 'UNK']],
+      ['syr afg', ['SYR', 'AFG']],
+    ] as const) {
+      expect(resolveCountryCodes([input], table), input).toMatchObject({ ok: true, iso3 });
+    }
+  });
   it('accepts ISO3 codes, including UNHCR non-country codes XXA, UNK, and TIB', () => {
     expect(resolveCountryCodes(['SYR', 'XXA', 'UNK', 'TIB'], table)).toEqual({
       ok: true,

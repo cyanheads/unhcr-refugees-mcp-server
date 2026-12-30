@@ -64,6 +64,7 @@ describe('scalar input normalization on both tool response surfaces', () => {
     'unhcr_get_asylum_applications',
     'unhcr_get_asylum_decisions',
     'unhcr_get_solutions',
+    'unhcr_get_displacement_flows',
   ]) {
     it(`${name} reads trimmed years, limit, and stage like their typed values`, async () => {
       const definition = tools(true).find((tool) => tool.name === name)!;

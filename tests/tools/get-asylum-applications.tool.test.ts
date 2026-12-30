@@ -198,7 +198,7 @@ describe('success, both surfaces', () => {
     const text = textOf(result.content);
     expect(text).toContain('**Rows:** 0 shown of 0 total');
     expect(text).toContain(
-      '\n_No rows._\n\n**Footnotes:** none match (0 total)\n\n### Data notes\n',
+      '\n_No rows._\n\n**Footnotes:** none match (0 total). Totals exclude caveats naming countries on summed dimensions.\n\n### Data notes\n',
     );
     expect(text).toContain(String(structured.notice));
   });
@@ -524,7 +524,7 @@ describe('footnotes', () => {
       'Counts are flows: asylum applications lodged during the reporting period. A footnote can narrow the period a row covers, so check the footnotes before comparing years.',
     );
     expect(textOf(result.content)).toContain(
-      `\n\n### Footnotes (1 of 1)\n- **2024** · any origin, asylum USA · types REF, ROC, ASY, IDP, IOC, STA, OOC, RET, RDP, HST, OIP, RST, NAT · 1 rows matched\n\n> ${USA_2024_FOOTNOTE_TEXT}\n\n\n### Data notes\n- Counts are flows: asylum applications lodged during the reporting period. A footnote can narrow the period a row covers, so check the footnotes before comparing years.\n`,
+      `\n\n### Footnotes (1 of 1)\n- **2024** · any origin, asylum USA · types REF, ROC, ASY, IDP, IOC, STA, OOC, RET, RDP, HST, OIP, RST, NAT · 1 row matched\n\n> ${USA_2024_FOOTNOTE_TEXT}\n\n\n### Data notes\n- Counts are flows: asylum applications lodged during the reporting period. A footnote can narrow the period a row covers, so check the footnotes before comparing years.\n`,
     );
   });
 
@@ -563,6 +563,24 @@ describe('footnotes', () => {
     ]);
     const emptied = await call(usa({ ...year2024, stages: ['R'] }));
     expect(emptied).toMatchObject({ rows: [], footnotes: [], footnotes_total: 0 });
+  });
+
+  it('excludes the US half-year caveat from world totals', async () => {
+    upstream(
+      undefined,
+      USA_FOOTNOTE_ROWS.filter((note) => note.coa_iso === 'USA'),
+    );
+    const result = await runToolContract(getAsylumApplicationsTool, {
+      year_from: 2024,
+      year_to: 2024,
+      stages: ['N'],
+    });
+    expect(structuredOf(result)).toMatchObject({ footnotes: [], footnotes_total: 0 });
+    expect(textOf(result.content)).not.toContain(USA_2024_FOOTNOTE_TEXT);
+    expect(structuredOf(result).data_notes).toContainEqual(
+      expect.stringContaining('summed over asylum'),
+    );
+    expect(textOf(result.content)).toContain('expand to "asylum"');
   });
 
   it('carries ASY on a row whose count is 0 or null, and attaches no caveat tagged only with other types', async () => {

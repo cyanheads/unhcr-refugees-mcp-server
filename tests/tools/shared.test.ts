@@ -2,7 +2,7 @@
  * @fileoverview Tests for the shared tool helpers: the blank-as-unset and
  * code-list input pieces, markdown escaping for upstream text and caller
  * input, number rendering, the asylum code cells and legend, the footnote
- * fields every data tool shares, the sort applied before the inline cut,
+ * fields the API data tools share, the sort applied before the inline cut,
  * attribution, the count inputs — their schema in both clamp modes, and the
  * clamp's notice, log line, and counter — and the log line and counter each
  * normalized list input of a served call gets.
@@ -293,7 +293,7 @@ describe('markdown helpers', () => {
 });
 
 describe('sharedResultFields', () => {
-  it('requires footnotes and footnotes_total of every data tool, the last of the shared fields', () => {
+  it('requires footnotes and footnotes_total of each API data tool', () => {
     const schema = z.toJSONSchema(z.object(sharedResultFields));
     expect(schema.required?.slice(-2)).toEqual(['footnotes', 'footnotes_total']);
     expect(schema.properties).toMatchObject({
@@ -304,7 +304,8 @@ describe('sharedResultFields', () => {
       },
       footnotes_total: {
         type: 'integer',
-        description: 'Caveats matching the full result, before the cap.',
+        description:
+          'Caveats matching the full result before the cap. Excludes caveats naming countries on summed dimensions.',
       },
     });
   });

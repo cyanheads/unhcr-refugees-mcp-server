@@ -2,7 +2,7 @@
  * @fileoverview Tests for the server entry point. `createApp()` is the process
  * boundary — it would start a transport — so it is replaced with a spy that
  * captures the options `src/index.ts` passes: the identity, the registered
- * tools (all six data and reference tools plus the dataframe tools), the
+ * tools (data, reference and dataframe tools), the
  * stateless session posture, the server instructions, and the setup and
  * teardown hooks that build and release the services, with dataframe listing
  * off for an unauthenticated HTTP deployment. The entry point reads
@@ -109,6 +109,12 @@ describe('createApp options', () => {
     );
   });
 
+  it('configures the receiver for installs that opt into usage reports', () => {
+    expect(options.usageReporting).toEqual({
+      endpoint: 'https://telemetry.cyanheads.com/v1/reports',
+    });
+  });
+
   it('turns dataframes on by default before the app is built', () => {
     expect(process.env.CANVAS_PROVIDER_TYPE).toBe('duckdb');
   });
@@ -141,7 +147,7 @@ describe('server instructions', () => {
   });
 
   it('gives each dataset’s first year but hard-codes no latest year, which each result carries', () => {
-    for (const firstYear of ['1951', '2000', '2001', '1959']) {
+    for (const firstYear of ['1951', '2000', '2001', '1959', '1962']) {
       expect(instructions()).toContain(firstYear);
     }
     const years = (instructions().match(/\b(19|20)\d\d\b/g) ?? []).map(Number);

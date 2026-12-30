@@ -27,7 +27,8 @@
         "UNHCR_DATASET_TTL_SECONDS": "${user_config.UNHCR_DATASET_TTL_SECONDS}",
         "UNHCR_DATAFRAME_DROP_ENABLED": "${user_config.UNHCR_DATAFRAME_DROP_ENABLED}",
         "UNHCR_CLAMP_LIMITS": "${user_config.UNHCR_CLAMP_LIMITS}",
-        "UNHCR_NORMALIZE_INPUTS": "${user_config.UNHCR_NORMALIZE_INPUTS}"
+        "UNHCR_NORMALIZE_INPUTS": "${user_config.UNHCR_NORMALIZE_INPUTS}",
+        "MCP_USAGE_REPORTING": "${user_config.MCP_USAGE_REPORTING}"
       }
     }
   },
@@ -37,6 +38,13 @@
   "tools_generated": true,
   "prompts_generated": true,
   "user_config": {
+    "MCP_USAGE_REPORTING": {
+      "type": "boolean",
+      "title": "Share usage reports",
+      "description": "Send daily tool-call counts, failure types and latency to the server author. Off by default. Respects DO_NOT_TRACK. Excludes argument values, results and error messages.",
+      "required": false,
+      "default": false
+    },
     "UNHCR_REQUESTS_PER_SECOND": {
       "title": "Requests per second",
       "description": "Upstream request starts per second (1–10).",

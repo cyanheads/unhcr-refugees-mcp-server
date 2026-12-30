@@ -66,6 +66,7 @@ describe('pages through the production enrichment parse', () => {
     });
     expect(structuredOf(result).rows).toEqual([{ n: 7 }]);
     expect(textOf(result.content)).toContain('| 7 |');
+    expect(textOf(result.content)).toContain('**1 row**');
   });
 
   it('accepts rows as an implicit column alias', async () => {
@@ -973,6 +974,45 @@ describe('declared errors, by reason', () => {
 });
 
 describe('format', () => {
+  it.each([
+    { sql: 'SELECT 1 x, 2 x, 3 "x:1"' },
+    { sql: 'SELECT 1 x, 2 "x:1", 3 x', preview: 0 },
+    { sql: 'SELECT 1 x, 2 x, 3 "x:1" WHERE FALSE' },
+    { sql: 'SELECT 4 AS "__proto__"' },
+  ])('refuses unrepresentable columns in $sql on both surfaces', async (input) => {
+    const result = await runToolContract(dataframeQueryTool, input);
+    expect(errorOf(result).data).toMatchObject({
+      reason: 'invalid_sql',
+      recovery: { hint: expect.stringContaining('distinct AS aliases') },
+    });
+    expect(textOf(result.content)).toContain('distinct AS aliases');
+  });
+
+  it('frees the name after refusing a saved result and preserves DuckDB’s unique labels', async () => {
+    const flow = flowContext();
+    const register_as = 'df_LABEL_00001';
+    await expect(
+      queryIn(flow, { sql: 'SELECT 4 AS "__proto__"', register_as }),
+    ).rejects.toMatchObject({
+      data: { reason: 'invalid_sql' },
+    });
+    const saved = await queryIn(flow, { sql: 'SELECT 1 x, 2 x, 3 "x:1"', register_as });
+    expect(saved.columns).toEqual(['x', 'x_1', 'x:1']);
+    const read = await queryIn(flow, { sql: `SELECT * FROM ${register_as}` });
+    expect(read.rows).toEqual([{ x: 1, x_1: 2, 'x:1': 3 }]);
+  });
+
+  it('preserves ordinary duplicate aliases and distinct row keys', async () => {
+    const result = await runToolContract(dataframeQueryTool, {
+      sql: 'SELECT 1 x, 2 x, 3 "constructor", 4 "x:2"',
+    });
+    expect(structuredOf(result)).toMatchObject({
+      columns: ['x', 'x:1', 'constructor', 'x:2'],
+      rows: [{ x: 1, 'x:1': 2, constructor: 3, 'x:2': 4 }],
+    });
+    expect(textOf(result.content)).toContain('| 1 | 2 | 3 | 4 |');
+  });
+
   it('preserves pipes, line breaks, nulls and nested values as fenced JSON', async () => {
     const result = await runToolContract(dataframeQueryTool, {
       sql: `SELECT 'a|b' || chr(10) || 'c' AS "col|x", NULL AS empty, {'k': 1} AS nested`,

@@ -185,7 +185,7 @@ describe('success, both surfaces', () => {
     const text = textOf(result.content);
     expect(text).toContain(String(structured.notice));
     expect(text).toContain(
-      '\n_No rows._\n\n**Footnotes:** none match (0 total)\n\n### Data notes\n',
+      '\n_No rows._\n\n**Footnotes:** none match (0 total). Totals exclude caveats naming countries on summed dimensions.\n\n### Data notes\n',
     );
   });
 
@@ -554,7 +554,7 @@ describe('footnotes', () => {
       'Counts are flows: asylum decisions made during the reporting period. A footnote can narrow the period a row covers, so check the footnotes before comparing years.',
     );
     expect(textOf(result.content)).toContain(
-      `\n\n### Footnotes (1 of 1)\n- **2024** · any origin, asylum USA · types REF, ROC, ASY, IDP, IOC, STA, OOC, RET, RDP, HST, OIP, RST, NAT · 1 rows matched\n\n> ${USA_2024_FOOTNOTE_TEXT}\n\n\n### Data notes\n- Counts are flows: asylum decisions made during the reporting period. A footnote can narrow the period a row covers, so check the footnotes before comparing years.\n`,
+      `\n\n### Footnotes (1 of 1)\n- **2024** · any origin, asylum USA · types REF, ROC, ASY, IDP, IOC, STA, OOC, RET, RDP, HST, OIP, RST, NAT · 1 row matched\n\n> ${USA_2024_FOOTNOTE_TEXT}\n\n\n### Data notes\n- Counts are flows: asylum decisions made during the reporting period. A footnote can narrow the period a row covers, so check the footnotes before comparing years.\n`,
     );
   });
 
@@ -573,6 +573,22 @@ describe('footnotes', () => {
     });
     expect(byLevel.rows.map((row) => row.decision_levels)).toEqual([['AR'], ['EO'], ['IN']]);
     expect(matches(byLevel)).toEqual([['2024', 3]]);
+  });
+
+  it('flags country caveats excluded from the world decision totals', async () => {
+    upstream(undefined, USA_FOOTNOTE_ROWS);
+    const result = await runToolContract(getAsylumDecisionsTool, {
+      year_from: 2024,
+      year_to: 2024,
+    });
+    expect(structuredOf(result)).toMatchObject({
+      footnotes: [],
+      footnotes_total: 0,
+      data_notes: expect.arrayContaining([
+        expect.stringContaining('summed over origin and asylum'),
+      ]),
+    });
+    expect(textOf(result.content)).toContain('expand to "both"');
   });
 
   it('narrows the rows to the decision_levels filter before matching', async () => {

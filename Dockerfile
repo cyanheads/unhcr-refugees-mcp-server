@@ -5,7 +5,7 @@
 # source code into JavaScript, and prepares the production assets.
 #
 # Pinned to $BUILDPLATFORM rather than the target platform: `bun run build` emits
-# JavaScript, and only `dist/` crosses into the production stage, which takes
+# JavaScript. The production stage copies dist, skills and the flow snapshot and takes
 # its dependencies from the target-arch install in the deps stage below. Built
 # for the target instead, the non-native leg of a
 # `--platform linux/amd64,linux/arm64` build runs under QEMU, where bun >= 1.4
@@ -15,7 +15,7 @@
 # output. A stage that compiles a native addon needs the target-arch toolchain
 # and cannot cross-compile this way — drop the flag there.
 # ==============================================================================
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.4 AS build
+FROM --platform=$BUILDPLATFORM oven/bun:1.5.0 AS build
 
 WORKDIR /usr/src/app
 
@@ -45,21 +45,20 @@ RUN bun run build
 # Installs the production dependency tree for the target platform while running
 # on $BUILDPLATFORM, so no JavaScript runs under QEMU. Both installs below run
 # JavaScript: Bun spawns the security scanner bunfig.toml names as `bun -e`,
-# and the OpenTelemetry and musl-prune scripts run as Bun programs.
-# Under emulation, bun >= 1.4 aborts on them as it does on `bun run build`.
+# and the OpenTelemetry script runs as a Bun program.
 #
-# `--os=linux --cpu=<arch>` makes Bun select optional dependencies for the target
+# `--os=linux --cpu=<arch> --libc=glibc` selects bindings for the Debian target
 # instead of the machine it runs on. That carries DuckDB's native binding, which
 # the DataCanvas dataframe tools need: @duckdb/node-api (a direct dependency)
 # loads @duckdb/node-bindings, whose per-platform packages
 # (node-bindings-linux-x64, -linux-arm64, and their musl variants) are optional
-# dependencies gated on os and cpu. Without the flags, Bun installs only those
+# dependencies gated on os, cpu and libc. Without the flags, Bun installs only those
 # matching the build host, and the other architecture of a
 # linux/amd64,linux/arm64 build would lose DuckDB. Never copy node_modules from
 # the build stage for the same reason: its tree holds the build host's binding
 # alone, plus every devDependency.
 # ==============================================================================
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.4 AS deps
+FROM --platform=$BUILDPLATFORM oven/bun:1.5.0 AS deps
 
 WORKDIR /usr/src/app
 
@@ -80,7 +79,7 @@ COPY --from=build /usr/src/app/node_modules/@socketsecurity/bun-security-scanner
 # SDKs, parsers) that Bun would otherwise auto-install. Anything this server
 # actually imports belongs in its own `dependencies`, so nothing needed at
 # runtime is lost. The OTel install carries the same flag, and the same
-# `--os`/`--cpu` pair — without them, that install re-resolves the graph, pulls
+# `--os`/`--cpu`/`--libc` flags — without them, that install re-resolves the graph, pulls
 # every optional peer back in, and adds the build host's DuckDB binding.
 #
 # Then conditionally install the OpenTelemetry optional peer dependencies (Tier 3).
@@ -101,18 +100,14 @@ RUN case "$TARGETARCH" in \
 
 RUN --mount=type=cache,target=/root/.bun/install/cache \
     bun install --production --omit=peer --frozen-lockfile --ignore-scripts \
-      --os="$TARGETOS" --cpu="$(cat .bun-cpu)"
+      --os="$TARGETOS" --cpu="$(cat .bun-cpu)" --libc=glibc
 
 COPY scripts/install-otel.ts ./scripts/
 ARG OTEL_ENABLED=true
 RUN --mount=type=cache,target=/root/.bun/install/cache \
     if [ "$OTEL_ENABLED" = "true" ]; then \
-      bun scripts/install-otel.ts --os="$TARGETOS" --cpu="$(cat .bun-cpu)"; \
+      bun scripts/install-otel.ts --os="$TARGETOS" --cpu="$(cat .bun-cpu)" --libc=glibc; \
     fi
-
-# The Debian runtime uses glibc; remove musl-only bindings after the last install.
-COPY scripts/prune-musl-packages.ts ./scripts/
-RUN bun scripts/prune-musl-packages.ts
 
 # The seeded scanner served only the installs above; keep it out of the image.
 RUN rm -rf node_modules/@socketsecurity/bun-security-scanner
@@ -128,20 +123,12 @@ RUN rm -rf node_modules/@socketsecurity/bun-security-scanner
 # It runs on the target platform and copies its dependencies in rather than
 # installing them, so no instruction here runs JavaScript during the build.
 # ==============================================================================
-FROM oven/bun:1.4.4-slim AS production
+FROM oven/bun:1.5.0-slim AS production
 
 WORKDIR /usr/src/app
 
 # Run the application in production mode.
 ENV NODE_ENV=production
-
-# OCI image metadata (https://github.com/opencontainers/image-spec/blob/main/annotations.md)
-ARG APP_VERSION
-LABEL org.opencontainers.image.title="unhcr-refugees-mcp-server"
-LABEL org.opencontainers.image.description="Query UNHCR refugee, IDP, and stateless populations, asylum decisions, returns, and resettlement via MCP. STDIO or Streamable HTTP."
-LABEL org.opencontainers.image.licenses="Apache-2.0"
-LABEL org.opencontainers.image.version="${APP_VERSION}"
-LABEL org.opencontainers.image.source="https://github.com/cyanheads/unhcr-refugees-mcp-server"
 
 # The framework reads the server's name, version, and description from
 # package.json at runtime.
@@ -154,6 +141,7 @@ COPY --from=deps /usr/src/app/node_modules ./node_modules
 # Copy the compiled application code from the build stage
 COPY --from=build /usr/src/app/dist ./dist
 COPY --from=build /usr/src/app/skills ./skills
+COPY --from=build /usr/src/app/data/displacement-flows.json.gz ./data/
 
 # The 'oven/bun' image already provides a non-root user named 'bun'.
 # We will use this existing user for enhanced security.
@@ -189,6 +177,19 @@ EXPOSE ${MCP_HTTP_PORT}
 
 # Health check using a bun-native fetch (slim image ships no curl/wget)
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD bun -e "fetch('http://localhost:'+(process.env.MCP_HTTP_PORT??'3010')+'/healthz').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+
+# Override Bun's OCI labels after the last RUN so release metadata preserves the layer cache.
+ARG APP_VERSION
+ARG BUILD_DATE
+ARG VCS_REF
+LABEL org.opencontainers.image.title="unhcr-refugees-mcp-server"
+LABEL org.opencontainers.image.description="Query UNHCR refugee, IDP, and stateless populations, asylum decisions, returns, and resettlement via MCP. STDIO or Streamable HTTP."
+LABEL org.opencontainers.image.licenses="Apache-2.0"
+LABEL org.opencontainers.image.source="https://github.com/cyanheads/unhcr-refugees-mcp-server"
+LABEL org.opencontainers.image.url="https://github.com/cyanheads/unhcr-refugees-mcp-server"
+LABEL org.opencontainers.image.version="${APP_VERSION}"
+LABEL org.opencontainers.image.created="${BUILD_DATE}"
+LABEL org.opencontainers.image.revision="${VCS_REF}"
 
 # The command to start the server
 CMD ["bun", "run", "dist/index.js"]
