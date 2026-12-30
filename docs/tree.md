@@ -1,6 +1,6 @@
 # unhcr-refugees-mcp-server - Directory Structure
 
-Generated on: 2026-12-30 06:50:48
+Generated on: 2026-12-30 07:15:58
 
 ```text
 unhcr-refugees-mcp-server/
@@ -29,6 +29,7 @@ unhcr-refugees-mcp-server/
 │   ├── 0.3.x/
 │   ├── 0.4.x/
 │   ├── 0.5.x/
+│   ├── 0.6.x/
 │   └── template.md
 ├── data/
 │   └── displacement-flows.json.gz

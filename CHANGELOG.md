@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.6.0](changelog/0.6.x/0.6.0.md) — 2026-12-29 · ⚠️ Breaking
+
+Annual cross-border displacement flows now cover 1962 through June 2026, with separate age and sex coverage in demographic results.
+
 ## [0.5.1](changelog/0.5.x/0.5.1.md) — 2026-12-25
 
 Country filters accept exact country names, default year sorting lists the newest years first, asylum filters disclose dropped countries and codes, population pre-publication zeros normalize to null, reporting periods adapt to live demographics coverage, and cache hits succeed after the call deadline.
